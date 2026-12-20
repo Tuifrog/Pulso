@@ -1,0 +1,6 @@
+/target/
+*.log
+*.exe
+*.pdb
+/biblioteca.dat
+/samples/
