@@ -10,6 +10,7 @@ mod library;
 mod paint;
 mod subtitles;
 mod tags;
+mod tray;
 use engine::{Command, Engine, Event};
 use library::{time, Library};
 use std::{
@@ -141,6 +142,7 @@ struct App {
     placement: WINDOWPLACEMENT,
     art: art::Cache,
     engine: Engine,
+    tray: tray::Tray,
     lib: Library,
     store: library::Store,
     audio: Vec<String>,
@@ -189,6 +191,7 @@ impl App {
             hidden: false,
             placement: WINDOWPLACEMENT::default(),
             engine,
+            tray: tray::Tray::new(hwnd),
             lib,
             store,
             audio: Vec::new(),
@@ -279,6 +282,10 @@ impl App {
         }
     }
     fn redraw(&self) {
+        if self.tray.active {
+            self.tray.refresh();
+            return;
+        }
         unsafe {
             InvalidateRect(self.hwnd, null(), 0);
         }
@@ -320,6 +327,12 @@ impl App {
     fn update_position(&mut self, ms: i64) {
         let old = std::mem::replace(&mut self.position, ms);
         if old == ms {
+            return;
+        }
+        if self.tray.active {
+            if tray::remaining(self.duration, old) != tray::remaining(self.duration, ms) {
+                self.tray.refresh();
+            }
             return;
         }
         let layout = self.layout();
@@ -396,6 +409,10 @@ impl App {
         }
     }
     fn resize(&mut self) {
+        if self.tray.active {
+            self.tray.refresh();
+            return;
+        }
         unsafe {
             if IsIconic(self.hwnd) != 0 {
                 return;
@@ -434,6 +451,9 @@ impl App {
         }
     }
     fn show_controls(&mut self) {
+        if self.tray.active {
+            return;
+        }
         if self.full {
             if self.hidden {
                 self.hidden = false;
@@ -1025,12 +1045,13 @@ impl App {
     }
     fn help(&self) {
         unsafe {
-            MessageBoxW(self.hwnd,w!("A     Faixa de áudio\nCtrl + L     Abrir legenda     ·     L     Mostrar ou ocultar\nEspaço     Reproduzir ou pausar\n← / →     Voltar ou avançar 5 segundos\n↑ / ↓     Volume     ·     M     Mudo\nCtrl + ← / →     Anterior ou próxima\nS     Aleatório     ·     R     Repetição\nF ou F11     Tela cheia     ·     Esc     Voltar\nCtrl + O     Abrir     ·     Ctrl + P     Pasta\nCtrl + F     Buscar     ·     Enter     Primeiro resultado\nBotão direito na faixa     Mais opções\nClique no vídeo     Reproduzir ou pausar\nDuplo clique no vídeo     Tela cheia"),w!("Pulso   ·   Atalhos"),MB_OK);
+            MessageBoxW(self.hwnd,w!("Minimizar     Enviar à área de notificação\nPasse o mouse sobre o ícone para controlar a música.\nClique no ícone para restaurar a janela.\nA     Faixa de áudio\nCtrl + L     Abrir legenda     ·     L     Mostrar ou ocultar\nEspaço     Reproduzir ou pausar\n← / →     Voltar ou avançar 5 segundos\n↑ / ↓     Volume     ·     M     Mudo\nCtrl + ← / →     Anterior ou próxima\nS     Aleatório     ·     R     Repetição\nF ou F11     Tela cheia     ·     Esc     Voltar\nCtrl + O     Abrir     ·     Ctrl + P     Pasta\nCtrl + F     Buscar     ·     Enter     Primeiro resultado\nBotão direito na faixa     Mais opções\nClique no vídeo     Reproduzir ou pausar\nDuplo clique no vídeo     Tela cheia"),w!("Pulso   ·   Atalhos"),MB_OK);
         }
     }
 }
 
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+    tray::forward(hwnd, msg, wp, lp);
     match msg {
         WM_ERASEBKGND => return 1,
         WM_CLOSE => {
@@ -1184,10 +1205,12 @@ impl App {
         let x = lp as i16 as i32 * 96 / self.dpi;
         let y = (lp >> 16) as i16 as i32 * 96 / self.dpi;
         match msg.message {
+            tray::EVENT => self.tray_event(wp, lp),
+            WM_TIMER if wp == tray::TIMER => self.tray.tick(),
             FRAME => self.engine.send(Command::Repaint),
             engine::WAKE => self.events(),
             art::READY => {
-                if self.art.receive() {
+                if self.art.receive() || self.tray.active {
                     self.redraw()
                 } else if !self.full {
                     let l = self.layout();
@@ -1474,6 +1497,7 @@ fn main() {
         let mut a = LIVE
             .with_borrow_mut(Option::take)
             .expect("janela principal");
+        a.tray.remove();
         a.save();
         a.engine.send(Command::Quit);
         while !a.engine.finished() {

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="286" viewBox="0 0 940 286" role="img" aria-labelledby="title desc">
+<title id="title">Uso médio de CPU e RAM durante a reprodução de MP3 com o Pulso minimizado</title>
+<desc id="desc">A versão 1.2.1 usou 0,38% de CPU e 25,15 MiB. A 1.3.0 usou 0,40% e 25,54 MiB com o painel oculto, e 0,61% e 29,26 MiB com o painel visível.</desc>
+<rect width="940" height="286" rx="16" fill="#101317"/>
+<g fill="#f2f5f7" font-family="Segoe UI,Arial,sans-serif" font-size="17">
+<text x="26" y="38" font-size="22" font-weight="bold">Reprodução de MP3 com o Pulso minimizado</text>
+<g fill="#b6c6d6" font-size="15"><text x="26" y="78">VERSÃO E ESTADO</text><text x="272" y="78">CPU MÉDIA</text><text x="606" y="78">RAM MÉDIA</text></g>
+<path d="M26 92H914 M26 236H914" stroke="#39434b"/>
+<g transform="translate(0 109)"><text x="26" y="16">1.2.1 · Barra de tarefas</text><rect x="272" width="122.5184" height="20" rx="4" fill="#a0b4cc"/><text x="485" y="16">0,38%</text><rect x="606" width="163.47045" height="20" rx="4" fill="#a0b4cc"/><text x="810" y="16">25,15 MiB</text></g>
+<g transform="translate(0 154)"><text x="26" y="16">1.3.0 · Painel oculto</text><rect x="272" width="128.96" height="20" rx="4" fill="#72e6c0"/><text x="485" y="16">0,40%</text><rect x="606" width="166.00154999999998" height="20" rx="4" fill="#72e6c0"/><text x="810" y="16">25,54 MiB</text></g>
+<g transform="translate(0 199)"><text x="26" y="16">1.3.0 · Painel visível</text><rect x="272" width="193.67360000000002" height="20" rx="4" fill="#72e6c0"/><text x="485" y="16">0,61%</text><rect x="606" width="190.20105" height="20" rx="4" fill="#72e6c0"/><text x="810" y="16">29,26 MiB</text></g>
+<text x="26" y="266" fill="#b6c6d6" font-size="15">Três execuções por cenário no mesmo PC · MP3 com capa incorporada · Volume do player em zero</text>
+</g></svg>

@@ -341,6 +341,89 @@ fn cover(palette: usize, pix: &mut Vec<u32>) {
         }
     }
 }
+pub unsafe fn compact(a: &App, hwnd: HWND, dc: HDC) {
+    use tray::{BUTTON_X, BUTTON_Y, HEIGHT, WIDTH};
+    let mut r = RECT::default();
+    GetClientRect(hwnd, &mut r);
+    let Some(buf) = Buffer::new(dc, r.right, r.bottom) else {
+        return;
+    };
+    let mem = buf.dc;
+    SetMapMode(mem, MM_ANISOTROPIC);
+    SetWindowExtEx(mem, WIDTH, HEIGHT, null_mut());
+    SetViewportExtEx(mem, r.right, r.bottom, null_mut());
+    SelectObject(mem, GetStockObject(DC_BRUSH));
+    SelectObject(mem, GetStockObject(NULL_PEN));
+    SetBkMode(mem, TRANSPARENT as _);
+    let c = Canvas(mem);
+    c.rect(0, 0, WIDTH, HEIGHT, 0, 0x3a424b);
+    c.rect(1, 1, WIDTH - 2, HEIGHT - 2, 0, PANEL);
+    let current = a.lib.current.map(|i| &a.lib.tracks[i]);
+    if let Some(im) = current.and_then(|t| a.art.get(t, true).or_else(|| a.art.get(t, false))) {
+        c.cover(14, 14, 84, 84, im, true);
+    } else {
+        c.artwork(
+            14,
+            14,
+            84,
+            current.is_some_and(|t| t.video),
+            a.lib.current.unwrap_or(0),
+        );
+    }
+    let playing = a.loaded && a.on;
+    let status = if playing {
+        "TOCANDO"
+    } else if a.loaded {
+        "EM PAUSA"
+    } else {
+        "PULSO"
+    };
+    c.label(113, 23, 175, status, 11, 700, MINT, 0);
+    c.label(
+        113,
+        45,
+        177,
+        current.map_or("Abrir Pulso", |t| t.title()),
+        17,
+        650,
+        LIGHT,
+        0,
+    );
+    let left = if a.duration > 0 {
+        format!(
+            "{} restantes",
+            time(tray::remaining(a.duration, a.position) * 1000)
+        )
+    } else if a.loaded {
+        "--:-- restantes".into()
+    } else {
+        "Escolha uma faixa".into()
+    };
+    c.label(113, 69, 177, &left, 13, 400, SUB, 0);
+    c.rect(113, 87, 172, 4, 2, 0x39434b);
+    if a.duration > 0 {
+        let progress = 172 * a.position.clamp(0, a.duration) / a.duration;
+        c.rect(113, 87, progress as i32, 4, 2, MINT);
+    }
+    c.rect(
+        BUTTON_X - 23,
+        BUTTON_Y - 23,
+        46,
+        46,
+        23,
+        if a.tray.hot { 0xaff6dc } else { MINT },
+    );
+    c.icon(
+        BUTTON_X + if playing { 0 } else { 1 },
+        BUTTON_Y,
+        if playing { "\u{e769}" } else { "\u{e768}" },
+        20,
+        INK,
+    );
+    SetMapMode(mem, MM_TEXT);
+    BitBlt(dc, 0, 0, r.right, r.bottom, mem, 0, 0, SRCCOPY);
+}
+
 pub fn draw(a: &App, dc: HDC, clip: RECT) {
     let l = a.layout();
     let lib = &a.lib;

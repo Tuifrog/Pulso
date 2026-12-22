@@ -1,8 +1,17 @@
-# Guia do Pulso 1.2.1
+# Guia do Pulso 1.3.0
 
 Player portátil para Windows 10 e 11 x64, escrito em Rust. Reproduz música e vídeo locais e organiza a biblioteca por nome, data de modificação ou álbum.
 
 [Versões publicadas no GitHub](https://github.com/Tuifrog/Pulso/releases) · [Código-fonte](https://github.com/Tuifrog/Pulso)
+
+## Ouvir com a janela minimizada
+
+Minimize o Pulso para retirar a janela da barra de tarefas. A música continua tocando. Procure o ícone do Pulso na área de notificação, perto do relógio ou dentro do menu **Mostrar ícones ocultos**. O Windows controla essa posição.
+
+- Passe o ponteiro sobre o ícone para ver a capa, o nome da faixa, a barra de progresso e o tempo restante. Enquanto a duração for desconhecida, o contador mostra `--:--`.
+- Leve o ponteiro até o painel e clique no botão redondo para pausar ou continuar. O painel desaparece pouco depois de o ponteiro sair dele e do ícone.
+- Clique no ícone, na capa ou no título para voltar à janela principal. O botão direito no ícone oferece **Abrir Pulso**, **Pausar** ou **Continuar** e **Sair**.
+- O **X** da janela principal encerra o programa. Se a área de notificação estiver indisponível, o Pulso mantém a minimização normal na barra de tarefas.
 
 ## Desempenho na versão 1.2.1
 
@@ -85,4 +94,4 @@ cargo clippy --all-targets --locked -- -D warnings
 
 O executável sai em target\release\pulso.exe. Para os testes que precisam de mídia, execute .\Test-Pulso.ps1 na raiz do projeto em uma sessão interativa do Windows. O script gera amostras sintéticas em uma nova pasta `target\samples-…` com FFmpeg e Python 3, configura PULSO_SAMPLES e inclui os testes marcados como ignorados. Use um volume que aceite hard links. O script aceita os caminhos dos programas em `-Ffmpeg` e `-Python`. Use `-GenerateOnly` para gerar as amostras e configurar a variável de ambiente sem executar os testes.
 
-A verificação local cobriu 27 testes de reprodução e interface, entre eles os de proteção da biblioteca, troca entre duas faixas AAC em MP4, legendas, miniaturas e reprodução dos cinco novos formatos de áudio. As amostras de vídeo são sintéticas. O teste da janela compara os pixels de atualizações parciais da barra com um redesenho completo, inclusive ao voltar no tempo. O teste de AC-3 usa um tom de 440 Hz e verifica a presença de PCM. O teste da biblioteca percorre 312 caminhos de mídia com a mesma capa de teste. Os testes não substituem a avaliação subjetiva de qualidade nem verificam todos os codecs possíveis.
+A verificação local cobriu 29 testes de reprodução e interface. Os testes do painel compacto verificam a posição em diferentes escalas, contagem regressiva, minimização, pausa, retomada e restauração da janela. O teste integrado exige o Explorer e simula as notificações de mouse do Windows. A bateria inclui também testes de proteção da biblioteca, troca entre duas faixas AAC em MP4, legendas, miniaturas e reprodução dos cinco novos formatos de áudio. As amostras de vídeo são sintéticas. O teste da janela compara os pixels de atualizações parciais da barra com um redesenho completo, inclusive ao voltar no tempo. O teste de AC-3 usa um tom de 440 Hz e verifica a presença de PCM. O teste da biblioteca percorre 312 caminhos de mídia com a mesma capa de teste. Os testes não substituem a avaliação subjetiva de qualidade nem verificam todos os codecs possíveis.

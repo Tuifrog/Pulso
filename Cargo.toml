@@ -1,6 +1,6 @@
 [package]
 name = "pulso"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2021"
 description = "Reprodutor local de música e vídeo para Windows"
 
