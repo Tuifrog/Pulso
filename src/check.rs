@@ -34,7 +34,7 @@ fn decode_seek_pause_end() {
         {
             let id = i as u64 + 1;
             eprintln!("Testing {name}");
-            engine.send(Command::Load(id, dir.join(name), 0));
+            engine.send(Command::Load(id, dir.join(name), 0, None, true));
             let now = Instant::now();
             let mut phase = 0;
             let mut len = 0;
@@ -165,6 +165,91 @@ fn window_controls() {
         }
         file.extend_from_slice(std::slice::from_raw_parts(data as *const u8, len));
         std::fs::write("target/preview.bmp", file).unwrap();
+        let dir =
+            PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap_or_else(|| "target".into()));
+        let media = dir.join(format!("pulso-captions-{}.mp4", std::process::id()));
+        let srt = media.with_extension("srt");
+        std::fs::write(
+            &srt,
+            "1\n00:00:01,000 --> 00:00:04,000\nAção & música\nSegunda linha\n",
+        )
+        .unwrap();
+        a.captions = super::subtitles::Captions::discover(&media);
+        std::fs::remove_file(srt).unwrap();
+        a.video = true;
+        assert_eq!(a.caption_height(), 78);
+        // Compare a sequence of small updates against a complete redraw.
+        a.position = 1100;
+        let all = RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: hgt,
+        };
+        let b = a.layout().bottom();
+        let snapshot = || {
+            GdiFlush();
+            std::slice::from_raw_parts(data as *const u8, len).to_vec()
+        };
+        paint::draw(&a, dc, all);
+        for next in [1800, 2500, 1950] {
+            let old = a.progress_pixel(a.position);
+            let previous = a.position;
+            a.update_position(next);
+            let new = a.progress_pixel(next);
+            paint::draw(
+                &a,
+                dc,
+                RECT {
+                    left: 68 + old.min(new),
+                    top: b + 16,
+                    right: 85 + old.max(new),
+                    bottom: b + 32,
+                },
+            );
+            if previous / 1000 != next / 1000 {
+                paint::draw(
+                    &a,
+                    dc,
+                    RECT {
+                        left: 0,
+                        top: b + 6,
+                        right: 74,
+                        bottom: b + 41,
+                    },
+                );
+            }
+            let partial = snapshot();
+            paint::draw(&a, dc, all);
+            assert!(snapshot() == partial, "partial paint diverged at {next}");
+        }
+        for full in [false, true] {
+            a.full = full;
+            a.hidden = full;
+            for (position, visible) in [(1000, true), (4000, false)] {
+                a.position = position;
+                paint::draw(
+                    &a,
+                    dc,
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right: w,
+                        bottom: hgt,
+                    },
+                );
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(data as *const u32, (w * hgt) as usize);
+                let bottom = a.layout().bottom();
+                let white = (bottom - a.caption_height() + 2..bottom - 2).any(|y| {
+                    (10..a.layout().split() - 10).any(|x| {
+                        let pixel = pixels[((hgt - 1 - y) * w + x) as usize];
+                        pixel & 0x00ffffff == 0x00ffffff
+                    })
+                });
+                assert_eq!(white, visible, "full={full} time={position}");
+            }
+        }
         SelectObject(dc, old);
         DeleteObject(bmp);
         DeleteDC(dc);
@@ -182,7 +267,7 @@ fn end_to_end_queue() {
         let dir = PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
         let (h, s) = create();
         assert!(!h.is_null() && !s.is_null());
-        let mut a = App::new(h, s, PathBuf::from("target/ui-queue.dat"));
+        let mut a = App::new(h, s, dir.join("ui-queue.dat"));
         a.lib.vol = 0;
         a.engine.send(Command::Volume(0));
         a.resize();
@@ -380,3 +465,61 @@ fn title_matches_package_version() {
     }
 }
 include!("formats.inc");
+
+#[test]
+#[ignore = "requires PULSO_SAMPLES"]
+fn audio_formats_and_switch() {
+    let dir = PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
+    unsafe {
+        let (h, screen) = super::create();
+        let mut a = super::App::new(h, screen, dir.join("audio-test.dat"));
+        a.engine.send(Command::Volume(0));
+        a.resize();
+        let pump = |a: &mut super::App, ready: fn(&super::App) -> bool| {
+            let now = Instant::now();
+            while !ready(a) {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.hwnd != h || !a.dispatch(&msg) {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                a.events();
+                assert!(a.error.is_empty(), "{}", a.error);
+                assert!(
+                    now.elapsed().as_secs() < 15,
+                    "timeout {:?} at {}",
+                    a.lib.current,
+                    a.position
+                );
+                thread::sleep(Duration::from_millis(8));
+            }
+        };
+        for ext in ["wav", "flac", "m4a", "aac", "wma"] {
+            eprintln!("audio.{ext}");
+            let i = a.lib.add(vec![dir.join(format!("audio.{ext}"))]).unwrap();
+            a.start(i, true, false);
+            pump(&mut a, |x| x.position > 200);
+            assert!(!a.video);
+        }
+        let i = a.lib.add(vec![dir.join("dual.mp4")]).unwrap();
+        a.start(i, true, false);
+        pump(&mut a, |x| x.video && x.position > 500);
+        assert_eq!(a.audio.len(), 2);
+        assert_eq!(a.selected, Some(0));
+        a.switch_audio(1);
+        pump(&mut a, |x| {
+            x.selected == Some(1) && x.position > 1200 && x.previous_audio.is_none()
+        });
+        a.act(super::Action::Play);
+        pump(&mut a, |x| !x.on);
+        let pos = a.position;
+        a.switch_audio(0);
+        pump(&mut a, |x| {
+            x.selected == Some(0) && !x.on && x.previous_audio.is_none()
+        });
+        assert!((pos - a.position).abs() < 500);
+        a.engine.shutdown();
+        DestroyWindow(h);
+    }
+}

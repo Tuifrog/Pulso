@@ -2,7 +2,11 @@
 use std::{
     path::PathBuf,
     ptr::null,
-    sync::mpsc::*,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::*,
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -24,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 pub const WAKE: u32 = 0x8001;
 pub enum Command {
-    Load(u64, PathBuf, i64),
+    Load(u64, PathBuf, i64, Option<usize>, bool),
     Play(bool),
     Seek(i64),
     Volume(u8),
@@ -35,6 +39,7 @@ pub enum Command {
 }
 #[derive(Debug)]
 pub enum Event {
+    Audio(Vec<String>, Option<usize>),
     Ready(i64, bool),
     Playing(bool),
     Time(i64),
@@ -45,15 +50,24 @@ pub struct Engine {
     pub tx: Sender<Command>,
     pub rx: Receiver<(u64, Event)>,
     join: Option<thread::JoinHandle<()>>,
+    wake_pending: Arc<AtomicBool>,
 }
 impl Engine {
     pub fn new(parent: usize, screen: usize) -> Self {
         let (tx, input) = channel();
         let (out, rx) = channel();
+        let wake_pending = Arc::new(AtomicBool::new(false));
+        let pending = wake_pending.clone();
         let join = thread::spawn(move || unsafe {
             let emit = |id, event| {
-                if out.send((id, event)).is_ok() && parent != 0 {
-                    PostMessageW(parent as _, WAKE, 0, 0);
+                // A single window message drains all queued events, including a burst
+                // of Audio, Ready, Playing and Time notifications on startup.
+                if out.send((id, event)).is_ok()
+                    && parent != 0
+                    && !pending.swap(true, Ordering::AcqRel)
+                    && PostMessageW(parent as _, WAKE, 0, 0) == 0
+                {
+                    pending.store(false, Ordering::Release);
                 }
             };
             if let Err(e) = CoInitializeEx(None, COINIT_MULTITHREADED).ok() {
@@ -73,7 +87,12 @@ impl Engine {
             tx,
             rx,
             join: Some(join),
+            wake_pending,
         }
+    }
+    pub fn acknowledge_wake(&self) {
+        // Reset before draining so an event arriving during the drain can wake us again.
+        self.wake_pending.swap(false, Ordering::AcqRel);
     }
     pub fn send(&self, c: Command) {
         let _ = self.tx.send(c);
@@ -118,6 +137,8 @@ struct Session {
     clock: Option<IMFPresentationClock>,
     duration: i64,
     video: bool,
+    audio: Vec<String>,
+    selected: Option<usize>,
     ready: bool,
     playing: bool,
     want: bool,
@@ -149,7 +170,12 @@ impl Drop for Session {
     }
 }
 impl Session {
-    unsafe fn open(file: PathBuf, screen: usize, offset: i64) -> Result<Self> {
+    unsafe fn open(
+        file: PathBuf,
+        screen: usize,
+        offset: i64,
+        requested: Option<usize>,
+    ) -> Result<Self> {
         let resolver = MFCreateSourceResolver()?;
         let mut obj = None;
         resolver.CreateObjectFromURL(
@@ -168,6 +194,47 @@ impl Session {
             MFTOPOLOGY_HWMODE_USE_HARDWARE.0 as u32,
         )?;
         top.SetUINT32(&MF_TOPOLOGY_STATIC_PLAYBACK_OPTIMIZATIONS, 1)?;
+        // Inspect unselected descriptors too. The UI keeps an ordinal across Blu-ray clips.
+        let mut labels = Vec::new();
+        let mut indices = Vec::new();
+        let mut default = None;
+        for i in 0..pd.GetStreamDescriptorCount()? {
+            let mut active = Default::default();
+            let mut stream = None;
+            pd.GetStreamDescriptorByIndex(i, &mut active, &mut stream)?;
+            let Some(sd) = stream else { continue };
+            if sd.GetMediaTypeHandler().and_then(|h| h.GetMajorType()).ok()
+                != Some(MFMediaType_Audio)
+            {
+                continue;
+            }
+            if active.as_bool() && default.is_none() {
+                default = Some(indices.len());
+            }
+            indices.push(i);
+            let mut lang = [0u16; 64];
+            let mut label = format!("Áudio {}", indices.len());
+            if sd.GetString(&MF_SD_LANGUAGE, &mut lang, None).is_ok() {
+                let code = String::from_utf16_lossy(
+                    &lang[..lang.iter().position(|&c| c == 0).unwrap_or(lang.len())],
+                );
+                if !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                    label.push_str(&format!(" · {code}"));
+                }
+            }
+            labels.push(label);
+        }
+        let chosen = requested
+            .filter(|&n| n < indices.len())
+            .or(default)
+            .or_else(|| (!indices.is_empty()).then_some(0));
+        for (n, &i) in indices.iter().enumerate() {
+            if Some(n) == chosen {
+                pd.SelectStream(i)?;
+            } else {
+                pd.DeselectStream(i)?;
+            }
+        }
         let (mut audio, mut video) = (false, false);
         for i in 0..pd.GetStreamDescriptorCount()? {
             let mut selected = Default::default();
@@ -227,6 +294,8 @@ impl Session {
             clock: None,
             duration,
             video,
+            audio: labels,
+            selected: chosen,
             ready: false,
             playing: false,
             want: true,
@@ -293,21 +362,25 @@ impl Session {
                     self.place(size);
                 }
                 self.volume = service(&self.session, &MR_POLICY_VOLUME_SERVICE).ok();
-                self.gain(vol);
+                self.gain(if self.want { vol } else { 0 });
                 self.clock = Some(self.session.GetClock()?.cast()?);
                 self.ready = true;
+                send(Event::Audio(std::mem::take(&mut self.audio), self.selected));
                 send(Event::Ready(self.duration, self.video));
             } else if kind == MESessionStarted || kind == MESessionPaused {
                 self.pending = false;
                 self.playing = kind == MESessionStarted;
-                send(Event::Playing(self.playing));
+                // Seeking a paused session requires a brief Start before Pause.
+                if self.playing == self.want {
+                    send(Event::Playing(self.playing));
+                }
                 self.last = Instant::now() - Duration::from_secs(1);
             } else if kind == MESessionEnded {
                 return Ok(false);
             }
         }
         self.sync()?;
-        if self.ready && !self.pending && self.last.elapsed() >= Duration::from_millis(220) {
+        if self.ready && !self.pending && self.last.elapsed() >= Duration::from_millis(95) {
             if let Some(c) = &self.clock {
                 if let Ok(t) = c.GetTime() {
                     send(Event::Time(t.max(0) / 10000))
@@ -322,12 +395,13 @@ unsafe fn worker(input: Receiver<Command>, screen: usize, emit: &dyn Fn(u64, Eve
     let mut current: Option<Session> = None;
     let mut movie: Option<crate::disc::Movie> = None;
     let mut segment = 0usize;
+    let mut audio = None;
     let (mut id, mut size, mut volume) = (0, (640, 360), 65);
     loop {
         let wait = match &current {
             None => None,
             Some(s) if !s.ready || s.pending => Some(15),
-            Some(s) if s.playing => Some(120),
+            Some(s) if s.playing => Some(95),
             Some(_) => None,
         };
         let msg = match wait {
@@ -347,7 +421,8 @@ unsafe fn worker(input: Receiver<Command>, screen: usize, emit: &dyn Fn(u64, Eve
                 current.take();
                 movie = None;
             }
-            Some(Command::Load(n, p, offset)) => {
+            Some(Command::Load(n, p, offset, requested, play)) => {
+                audio = requested;
                 current.take();
                 id = n;
                 movie = None;
@@ -367,8 +442,14 @@ unsafe fn worker(input: Receiver<Command>, screen: usize, emit: &dyn Fn(u64, Eve
                 } else {
                     (p, offset)
                 };
-                match Session::open(p, screen, offset) {
-                    Ok(s) => current = Some(s),
+                match Session::open(p, screen, offset, audio) {
+                    Ok(mut s) => {
+                        s.want = play;
+                        if !play && s.seek.is_none() {
+                            s.seek = Some(0);
+                        }
+                        current = Some(s);
+                    }
                     Err(e) => emit(id, Event::Error(e.to_string())),
                 }
             }
@@ -381,12 +462,13 @@ unsafe fn worker(input: Receiver<Command>, screen: usize, emit: &dyn Fn(u64, Eve
             Some(Command::Volume(v)) => {
                 volume = v;
                 if let Some(s) = &current {
-                    s.gain(v)
+                    s.gain(if s.want { v } else { 0 })
                 }
             }
             Some(Command::Play(v)) => {
                 if let Some(s) = &mut current {
-                    s.want = v
+                    s.want = v;
+                    s.gain(if v { volume } else { 0 });
                 }
             }
             Some(Command::Seek(ms)) => {
@@ -399,7 +481,7 @@ unsafe fn worker(input: Receiver<Command>, screen: usize, emit: &dyn Fn(u64, Eve
                             let want = s.want;
                             current.take();
                             segment = index;
-                            match Session::open(m.clips[index].file.clone(), screen, local) {
+                            match Session::open(m.clips[index].file.clone(), screen, local, audio) {
                                 Ok(mut new) => {
                                     new.want = want;
                                     current = Some(new)
@@ -451,7 +533,7 @@ unsafe fn worker(input: Receiver<Command>, screen: usize, emit: &dyn Fn(u64, Eve
                     current.take();
                     if let Some(next) = movie.as_ref().and_then(|m| m.clips.get(segment + 1)) {
                         segment += 1;
-                        match Session::open(next.file.clone(), screen, next.start) {
+                        match Session::open(next.file.clone(), screen, next.start, audio) {
                             Ok(new) => current = Some(new),
                             Err(e) => emit(id, Event::Error(e.to_string())),
                         }

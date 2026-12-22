@@ -12,6 +12,93 @@ const INK: u32 = 0x0e2721;
 pub fn rgb(c: u32) -> u32 {
     (c & 255) << 16 | (c & 0xff00) | ((c >> 16) & 255)
 }
+// GDI objects stay on the painting thread. Font sizes and weights are fixed by
+// the UI. Keep one small double buffer for clock and playhead updates only.
+#[derive(Default)]
+struct Resources {
+    fonts: Vec<(i32, i32, HFONT)>,
+    tile: Option<Buffer>,
+}
+impl Drop for Resources {
+    fn drop(&mut self) {
+        for (_, _, font) in self.fonts.drain(..) {
+            unsafe {
+                DeleteObject(font);
+            }
+        }
+    }
+}
+thread_local! {static RESOURCES:RefCell<Resources>=RefCell::new(Resources::default());}
+unsafe fn ui_font(size: i32, weight: i32) -> HFONT {
+    RESOURCES.with_borrow_mut(|r| {
+        if let Some(&(_, _, font)) = r.fonts.iter().find(|&&(s, w, _)| s == size && w == weight) {
+            return font;
+        }
+        let name = if weight == 0 {
+            w!("Segoe MDL2 Assets")
+        } else {
+            w!("Segoe UI")
+        };
+        let font = CreateFontW(
+            -size,
+            0,
+            0,
+            0,
+            if weight == 0 { 400 } else { weight },
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as _,
+            0,
+            0,
+            CLEARTYPE_QUALITY as _,
+            0,
+            name,
+        );
+        if !font.is_null() {
+            r.fonts.push((size, weight, font));
+        }
+        font
+    })
+}
+struct Buffer {
+    dc: HDC,
+    bmp: HBITMAP,
+    previous: HGDIOBJ,
+}
+impl Buffer {
+    unsafe fn new(dc: HDC, w: i32, h: i32) -> Option<Self> {
+        let mem = CreateCompatibleDC(dc);
+        if mem.is_null() {
+            return None;
+        }
+        let bmp = CreateCompatibleBitmap(dc, w, h);
+        if bmp.is_null() {
+            DeleteDC(mem);
+            return None;
+        }
+        let previous = SelectObject(mem, bmp);
+        if previous.is_null() {
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            return None;
+        }
+        Some(Self {
+            dc: mem,
+            bmp,
+            previous,
+        })
+    }
+}
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.bmp);
+            DeleteDC(self.dc);
+        }
+    }
+}
 #[derive(Clone, Copy)]
 struct Canvas(HDC);
 impl Canvas {
@@ -43,30 +130,9 @@ impl Canvas {
         if w < 1 {
             return;
         }
-        let name = if weight == 0 {
-            w!("Segoe MDL2 Assets")
-        } else {
-            w!("Segoe UI")
-        };
         let s = wide(text);
         unsafe {
-            let font = CreateFontW(
-                -size,
-                0,
-                0,
-                0,
-                if weight == 0 { 400 } else { weight },
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as _,
-                0,
-                0,
-                CLEARTYPE_QUALITY as _,
-                0,
-                name,
-            );
-            let old = SelectObject(self.0, font);
+            let old = SelectObject(self.0, ui_font(size, weight));
             SetTextColor(self.0, rgb(color));
             let mut rc = RECT {
                 left: x,
@@ -82,7 +148,38 @@ impl Canvas {
                 DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | align,
             );
             SelectObject(self.0, old);
-            DeleteObject(font);
+        }
+    }
+    unsafe fn caption(self, width: i32, bottom: i32, height: i32, text: &str) {
+        self.rect(0, bottom - height, width, height, 0, 0x060709);
+        if text.is_empty() {
+            return;
+        }
+        let s = wide(text);
+        let flags = DT_NOPREFIX | DT_CENTER | DT_WORDBREAK;
+        SetTextColor(self.0, rgb(0xffffff));
+        let max = if height > 80 { 30 } else { 22 };
+        for size in (14..=max).rev().step_by(2) {
+            let old = SelectObject(self.0, ui_font(size, 600));
+            let mut rc = RECT {
+                left: 14,
+                right: width - 14,
+                top: 0,
+                bottom: height,
+            };
+            let used = DrawTextW(self.0, s.as_ptr(), -1, &mut rc, flags | DT_CALCRECT);
+            let fits = used <= height - 4 || size == 14;
+            if fits {
+                rc.left = 14;
+                rc.right = width - 14;
+                rc.top = bottom - height + (height - used).max(0) / 2;
+                rc.bottom = bottom;
+                DrawTextW(self.0, s.as_ptr(), -1, &mut rc, flags | DT_END_ELLIPSIS);
+            }
+            SelectObject(self.0, old);
+            if fits {
+                break;
+            }
         }
     }
     fn icon(self, x: i32, y: i32, code: &str, size: i32, c: u32) {
@@ -256,13 +353,18 @@ pub fn draw(a: &App, dc: HDC, clip: RECT) {
         return;
     }
     unsafe {
-        let mem = CreateCompatibleDC(dc);
-        let bmp = CreateCompatibleBitmap(dc, cw, ch);
-        if bmp.is_null() {
-            DeleteDC(mem);
+        let small = cw <= 256 && ch <= 64;
+        let buffer = if small {
+            RESOURCES
+                .with_borrow_mut(|r| r.tile.take())
+                .or_else(|| Buffer::new(dc, 256, 64))
+        } else {
+            Buffer::new(dc, cw, ch)
+        };
+        let Some(buffer) = buffer else {
             return;
-        }
-        let prev = SelectObject(mem, bmp);
+        };
+        let mem = buffer.dc;
         SetMapMode(mem, MM_ANISOTROPIC);
         SetWindowExtEx(mem, 96, 96, null_mut());
         SetViewportExtEx(mem, a.dpi, a.dpi, null_mut());
@@ -273,7 +375,19 @@ pub fn draw(a: &App, dc: HDC, clip: RECT) {
         let c = Canvas(mem);
         c.rect(0, 0, w + 2, h + 2, 0, BG);
         if clip.top < a.px(b) {
-            if !a.full {
+            if !a.full
+                && (clip.top < a.px(l.top())
+                    || (clip.right > a.px(l.split())
+                        && RectVisible(
+                            dc,
+                            &RECT {
+                                left: a.px(l.split()),
+                                top: 0,
+                                right: a.px(w),
+                                bottom: a.px(b),
+                            },
+                        ) != 0))
+            {
                 c.rect(0, 0, w, 70, 0, PANEL);
                 c.rect(0, 69, w, 1, 0, EDGE);
                 c.wave(25, 35, MINT);
@@ -542,6 +656,12 @@ pub fn draw(a: &App, dc: HDC, clip: RECT) {
                     );
                 }
             }
+            if a.caption_height() > 0
+                && clip.left < a.px(l.split())
+                && clip.bottom > a.px(b - a.caption_height())
+            {
+                c.caption(l.split(), b, a.caption_height(), a.captions.at(a.position));
+            }
             if !a.video && clip.left < a.px(l.split()) {
                 let width = l.split();
                 let area = b - l.top();
@@ -605,108 +725,112 @@ pub fn draw(a: &App, dc: HDC, clip: RECT) {
                 );
             }
         }
-        if b < h {
+        if b < h && clip.bottom > a.px(b) {
             c.rect(0, b, w, h - b, 0, 0x181d23);
             c.rect(0, b, w, 1, 0, EDGE);
             let p = a.drag_pos.unwrap_or(a.position);
-            let pos = if a.duration > 0 {
-                (w - 152) as i64 * p / a.duration
-            } else {
-                0
-            };
-            c.label(6, b + 24, 66, &time(p), 12, 500, SUB, DT_CENTER);
-            c.label(
-                w - 72,
-                b + 24,
-                66,
-                &time(a.duration),
-                12,
-                500,
-                SUB,
-                DT_CENTER,
-            );
-            c.rect(76, b + 22, w - 152, 4, 2, 0x39434b);
-            c.rect(76, b + 22, pos as i32, 4, 2, MINT);
-            c.rect(71 + pos as i32, b + 19, 10, 10, 5, MINT);
-            let y = b + 71;
-            let mid = w / 2;
-            for (x, act, ico, active) in [
-                (mid - 136, Action::Shuffle, "\u{e8b1}", lib.shuffle),
-                (mid - 77, Action::Prev, "\u{e892}", false),
-                (mid + 77, Action::Next, "\u{e893}", false),
-                (
-                    mid + 136,
-                    Action::Repeat,
-                    if lib.repeat == 2 {
-                        "\u{e8ed}"
-                    } else {
-                        "\u{e8ee}"
-                    },
-                    lib.repeat != 0,
-                ),
-                (
-                    w - 45,
-                    Action::Full,
-                    if a.full { "\u{e73f}" } else { "\u{e740}" },
-                    a.full,
-                ),
-                (w - 103, Action::Stop, "\u{e71a}", false),
-                (
-                    41,
-                    Action::Mute,
-                    if a.mute || lib.vol == 0 {
-                        "\u{e74f}"
-                    } else {
-                        "\u{e767}"
-                    },
-                    false,
-                ),
-            ] {
-                if a.hover == act {
-                    c.rect(x - 21, y - 21, 42, 42, 21, EDGE)
-                }
-                c.icon(
-                    x,
-                    y,
-                    ico,
-                    if matches!(act, Action::Next | Action::Prev) {
-                        22
-                    } else {
-                        18
-                    },
-                    if active { MINT } else { LIGHT },
+            let pos = a.progress_pixel(p);
+            if clip.left < a.px(74) && clip.top < a.px(b + 42) {
+                c.label(6, b + 24, 66, &time(p), 12, 500, SUB, DT_CENTER);
+            }
+            if clip.right > a.px(w - 74) && clip.top < a.px(b + 42) {
+                c.label(
+                    w - 72,
+                    b + 24,
+                    66,
+                    &time(a.duration),
+                    12,
+                    500,
+                    SUB,
+                    DT_CENTER,
                 );
             }
-            c.rect(
-                mid - 27,
-                y - 27,
-                54,
-                54,
-                27,
-                if a.hover == Action::Play {
-                    0x98fadd
-                } else {
-                    MINT
-                },
-            );
-            c.icon(
-                mid + if a.on { 0 } else { 2 },
-                y,
-                if a.on { "\u{e769}" } else { "\u{e768}" },
-                22,
-                INK,
-            );
-            let v = if a.mute { 0 } else { lib.vol as i32 };
-            c.rect(66, y - 2, 94, 4, 2, 0x3f4951);
-            c.rect(66, y - 2, v * 94 / 100, 4, 2, MINT);
-            c.rect(62 + v * 94 / 100, y - 4, 8, 8, 4, MINT);
-            c.label(169, y, 40, &format!("{v}%"), 12, 500, SUB, 0);
+            if clip.top < a.px(b + 32) && clip.bottom > a.px(b + 16) {
+                c.rect(76, b + 22, w - 152, 4, 2, 0x39434b);
+                c.rect(76, b + 22, pos, 4, 2, MINT);
+                c.rect(71 + pos, b + 19, 10, 10, 5, MINT);
+            }
+            if clip.bottom > a.px(b + 42) {
+                let y = b + 71;
+                let mid = w / 2;
+                for (x, act, ico, active) in [
+                    (mid - 136, Action::Shuffle, "\u{e8b1}", lib.shuffle),
+                    (mid - 77, Action::Prev, "\u{e892}", false),
+                    (mid + 77, Action::Next, "\u{e893}", false),
+                    (
+                        mid + 136,
+                        Action::Repeat,
+                        if lib.repeat == 2 {
+                            "\u{e8ed}"
+                        } else {
+                            "\u{e8ee}"
+                        },
+                        lib.repeat != 0,
+                    ),
+                    (
+                        w - 45,
+                        Action::Full,
+                        if a.full { "\u{e73f}" } else { "\u{e740}" },
+                        a.full,
+                    ),
+                    (w - 103, Action::Stop, "\u{e71a}", false),
+                    (
+                        41,
+                        Action::Mute,
+                        if a.mute || lib.vol == 0 {
+                            "\u{e74f}"
+                        } else {
+                            "\u{e767}"
+                        },
+                        false,
+                    ),
+                ] {
+                    if a.hover == act {
+                        c.rect(x - 21, y - 21, 42, 42, 21, EDGE)
+                    }
+                    c.icon(
+                        x,
+                        y,
+                        ico,
+                        if matches!(act, Action::Next | Action::Prev) {
+                            22
+                        } else {
+                            18
+                        },
+                        if active { MINT } else { LIGHT },
+                    );
+                }
+                c.rect(
+                    mid - 27,
+                    y - 27,
+                    54,
+                    54,
+                    27,
+                    if a.hover == Action::Play {
+                        0x98fadd
+                    } else {
+                        MINT
+                    },
+                );
+                c.icon(
+                    mid + if a.on { 0 } else { 2 },
+                    y,
+                    if a.on { "\u{e769}" } else { "\u{e768}" },
+                    22,
+                    INK,
+                );
+                let v = if a.mute { 0 } else { lib.vol as i32 };
+                c.rect(66, y - 2, 94, 4, 2, 0x3f4951);
+                c.rect(66, y - 2, v * 94 / 100, 4, 2, MINT);
+                c.rect(62 + v * 94 / 100, y - 4, 8, 8, 4, MINT);
+                c.label(169, y, 40, &format!("{v}%"), 12, 500, SUB, 0);
+            }
         }
         SetMapMode(mem, MM_TEXT);
         SetViewportOrgEx(mem, 0, 0, null_mut());
         BitBlt(dc, clip.left, clip.top, cw, ch, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, prev);
-        DeleteObject(bmp);
-        DeleteDC(mem);
+        if small {
+            RESOURCES.with_borrow_mut(|r| r.tile = Some(buffer));
+        }
     }
 }

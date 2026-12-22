@@ -1,66 +1,65 @@
-# Pulso
+# Pulso 1.2.1
 
-Player portátil para Windows 10 e 11 x64, escrito em Rust. Reproduz música e vídeo locais e organiza a biblioteca por nome, data de modificação ou álbum.
+**Player portátil de músicas e vídeos para Windows 10 e 11 de 64 bits (x64).** Abra seus arquivos locais, organize álbuns e favoritos e continue um vídeo de onde parou. O Pulso funciona offline, sem instalador e sem cadastro.
 
-**[Baixar Pulso.exe](https://github.com/Tuifrog/Pulso/releases/latest/download/Pulso.exe)** · [Versões e código-fonte](https://github.com/Tuifrog/Pulso/releases)
+**[Baixar Pulso.exe · 609 KiB](https://github.com/Tuifrog/Pulso/releases/download/v1.2.1/Pulso.exe)** · [Pacote portátil ZIP](https://github.com/Tuifrog/Pulso/releases/download/v1.2.1/Pulso-1.2.1-Windows-x64.zip) · [Notas da versão](https://github.com/Tuifrog/Pulso/releases/tag/v1.2.1) · [Guia completo](docs/GUIA.md)
 
-## Como começar
+![Pulso 1.2.1 com a aba Músicas, capa, favoritos e controles de reprodução](docs/imagens/1.2.1/musicas.jpg)
 
-1. Baixe o executável e abra o Pulso. A versão aparece na barra de título.
-2. Use **Adicionar** ou **Pasta**, ou arraste arquivos para a janela.
-3. Pressione **F1** para consultar os atalhos.
+## Para qual PC foi feito?
 
-Antes de atualizar, feche a versão anterior. A biblioteca é mantida ao trocar de executável. A versão distribuída não tem assinatura digital.
+O Pulso foi pensado para notebooks e desktops de uso diário, inclusive máquinas mais modestas com vídeo integrado. A interface é nativa do Windows e o player usa o Media Foundation para aproveitar a aceleração de vídeo quando o hardware, o driver e o codec permitem.
 
-## Biblioteca
+Para ouvir músicas e assistir a vídeos locais, basta o executável e o suporte do Windows aos formatos usados. Não é preciso instalar Rust, Python ou FFmpeg. A reprodução de HEVC, DTS, TrueHD e outros formatos depende dos componentes disponíveis. Não foram definidos requisitos mínimos de RAM ou CPU, nem validada a reprodução em 4K.
 
-- Use **Adicionar**, **Pasta** ou arraste arquivos e pastas. A busca inclui nome do arquivo, artista, álbum e pasta.
-- O seletor ao lado do total de músicas ou vídeos alterna entre ordem de adição, data de modificação nas duas direções, nome em ordem natural crescente ou decrescente e álbuns. Cada aba lembra sua própria escolha.
-- Em **Álbuns**, o Pulso lê o álbum do MP3, seguido de número de disco, faixa e nome. Quando a tag falta, o nome da pasta identifica o álbum. Vídeos usam a pasta. Para exibir um álbum, clique com o botão direito na faixa e escolha **Mostrar só este álbum ou pasta**. Clique no X da busca ou use Esc para voltar.
-- O coração marca favoritos. O menu de três pontos permite atualizar dados e capas, abrir pastas Blu-ray, ordenar, salvar uma lista M3U8 ou limpar a categoria. A remoção de itens preserva os arquivos no disco.
-- A lista de reprodução aceita arquivos locais M3U e M3U8 em UTF-8. Exportações usam caminhos absolutos.
-- A biblioteca e as preferências ficam em %LOCALAPPDATA%\Pulso\biblioteca.dat. A posição é salva para vídeos a mais de três segundos do começo e do fim. Parar zera a posição. Arquivos de biblioteca antigos são aceitos.
+## Primeiros passos
 
-## Capas
+1. Baixe e abra **Pulso.exe**. Se já usa o Pulso, feche a versão anterior antes de trocar o arquivo. O executável não tem assinatura digital.
+2. Clique em **Adicionar** ou **Pasta**, ou arraste arquivos para a janela. Use as abas **Músicas** e **Vídeos** para navegar pela coleção.
+3. Marque o coração para guardar favoritos. Busque por arquivo, artista, álbum ou pasta. Pressione **F1** para consultar os atalhos.
 
-O player procura a arte incorporada no MP3, uma imagem de mesmo nome ao lado do arquivo (por exemplo, Filme.jpg para Filme.mkv) e as imagens cover.jpg, folder.jpg, poster.jpg, cover.png, folder.png ou poster.png da pasta. Para vídeos sem imagem externa, solicita uma miniatura ao Windows. Na falta de miniatura ou capa válida, usa a ilustração padrão. Para substituir a capa, adicione a imagem local e use **Atualizar capas e dados**. Capas MP3 embutidas de até 8 MiB e imagens com até 36 megapixels e no máximo 12.000 pixels por eixo são aceitas.
+## Vídeos, legendas e áudio
 
-A extração roda fora da interface. Há um trabalho de imagem por vez. O cache guarda até 40 miniaturas com lado máximo de 80 pixels e uma capa principal de até 480 pixels. Isso limita os pixels retidos a 1.945.600 bytes (1,86 MiB). Buffers transitórios do decodificador, imagens de tela, ilustração padrão, metadados e cache do Windows têm custos separados. O vídeo é enviado diretamente ao renderizador do Windows.
+![Vídeo de demonstração com legenda em português, miniaturas e barra de progresso do Pulso](docs/imagens/1.2.1/legendas.jpg)
 
-## Vídeo e Blu-ray
+Coloque `Filme.srt` ou `Filme.vtt` na pasta de `Filme.mp4` para carregar a legenda automaticamente. Use arquivos UTF-8 de até 4 MiB. Para trocar de idioma, pressione **A** e escolha uma das faixas reconhecidas pelo Windows.
 
-- Testados com amostras locais no Windows disponível durante o desenvolvimento: MP3, MP4 H.264 com e sem áudio, MKV, MOV, M4V, AVI, WMV, WebM, TS, M2TS e uma estrutura BDMV de teste.
-- Também é possível escolher ASF, MPG, MPEG, M2V, 3GP, 3G2, MTS e VOB. A reprodução desses arquivos e dos fluxos de áudio depende dos codecs disponíveis. A extensão sozinha não garante compatibilidade.
-- Para conteúdo Blu-ray sem proteção, escolha **… → Abrir pasta Blu-ray** e selecione a raiz do disco montado ou BDMV. O player escolhe a playlist MPLS válida de maior duração. Se não houver playlist válida, tenta o maior arquivo M2TS em STREAM. Para escolher outro título, abra o arquivo MPLS diretamente. Para um clipe isolado, abra o M2TS.
-- As playlists são reproduzidas um segmento por vez. A linha de tempo soma os segmentos. Pode ocorrer uma pausa curta entre eles. O player usa o ângulo principal. Os pontos de corte usam CLPI quando disponível. Sem esses dados é possível haver diferença no ponto de entrada. Não há menus BD-J, reprodução de mídia protegida, montagem interna de ISO, seleção de legendas ou escolha manual de áudio. Nenhum leitor óptico físico foi testado.
-- O motor usa Media Foundation, com aceleração por hardware conforme o driver e o codec. O caminho AC-3 usa um transformador local em Rust e saída estéreo PCM. E-AC-3 básico depende do fluxo. DTS, TrueHD, HEVC e outros formatos podem requerer componentes adicionais ou não funcionar. A ausência de uma faixa reconhecida pelo Windows pode resultar em vídeo sem som.
-
-## Controles
-
-| Tecla | Ação |
+| Menu de três pontos | Seleção de áudio |
 | --- | --- |
-| Espaço ou clique no vídeo | Tocar ou pausar |
-| ← / → | Voltar ou avançar cinco segundos |
-| Ctrl + ← / → | Faixa anterior ou próxima |
-| ↑ / ↓ ou roda do mouse | Alterar volume |
-| M | Mudo |
-| S / R | Aleatório ou repetição |
-| F, F11 ou duplo clique no vídeo | Alternar tela cheia |
-| Esc | Sair da tela cheia ou limpar a busca e o filtro |
-| Ctrl + O / Ctrl + P | Arquivos ou pasta |
-| Ctrl + F / Enter | Buscar ou tocar primeiro resultado |
-| F1 | Ajuda |
+| ![Menu com opções de áudio, legenda, lista, Blu-ray e atualização de capas](docs/imagens/1.2.1/menu.jpg) | ![Seletor de áudio com faixas em inglês e português](docs/imagens/1.2.1/audio.jpg) |
+| **Ctrl + L** abre outra legenda. **L** mostra ou oculta o texto. | **A** troca a faixa mantendo a posição e o estado de pausa. |
 
-## Compilação e verificação
+As capturas mostram o Pulso 1.2.1 com uma biblioteca de demonstração e mídia sintética.
 
-Use Rust para x86_64-pc-windows-msvc, ferramentas C++ do Visual Studio e Windows SDK. A versão de desenvolvimento foi compilada com rustc 1.100.1. O build.rs gera o ícone, a versão do recurso e incorpora o NOTICE. O programa dispensa FFmpeg e Python para reprodução.
+## O que ele reproduz
 
-```powershell
-cargo build --release --locked
-cargo test --release --locked
-cargo clippy --tests --locked -- -D warnings
-```
+| Conteúdo | Recursos |
+| --- | --- |
+| Música | MP3, WAV, FLAC, M4A, AAC e WMA. Leitura de tags e capas incorporadas em MP3, além das capas externas. |
+| Vídeo | MP4, MKV, MOV, M4V, AVI, WMV, WebM, TS e M2TS, entre outros. Miniaturas, tela cheia e retomada da posição. |
+| Listas | Importação de M3U e M3U8 locais em UTF-8 e exportação da lista visível em M3U8. |
+| Blu-ray sem proteção | Leitura de pasta BDMV, playlists MPLS e segmentos M2TS. Sem menus BD-J, montagem de ISO ou reprodução de discos protegidos. |
 
-O executável sai em target\release\pulso.exe. Para os testes que precisam de mídia, execute .\Test-Pulso.ps1 na raiz do projeto em uma sessão interativa do Windows. O script gera amostras sintéticas em target\samples com FFmpeg e Python 3, configura PULSO_SAMPLES e inclui os testes marcados como ignorados. Use uma pasta de amostras nova e um volume que aceite hard links. O arquivo Test-Pulso.ps1 também aceita o caminho de FFmpeg em -Ffmpeg.
+## O que mudou desde a 1.1.0
 
-A verificação local incluiu 23 testes. As amostras de vídeo são sintéticas. O teste de AC-3 usa um tom de 440 Hz e verifica a presença de PCM. O teste da biblioteca percorre 312 caminhos de mídia com a mesma capa de teste. Os testes não substituem a avaliação subjetiva de qualidade nem verificam todos os codecs possíveis.
+- **Reprodução** com cinco novos formatos de música, escolha da faixa de áudio e legendas externas SRT e WebVTT.
+- **Biblioteca protegida** com cópia da versão anterior em `biblioteca.bak`, detecção de alterações externas e modo somente leitura quando outra janela está gravando ou a leitura falha.
+- **Miniaturas** com novas tentativas em segundo plano quando o Windows não entrega a imagem na primeira solicitação.
+- **Menos trabalho para a CPU** com atualizações parciais da barra e das legendas, reutilização de fontes e de um pequeno buffer gráfico e agrupamento de avisos do motor de reprodução.
+
+A biblioteca e as preferências ficam em `%LOCALAPPDATA%\Pulso`. Consulte o [guia de recuperação](docs/GUIA.md#proteção-e-recuperação) antes de restaurar uma cópia.
+
+## Desempenho medido
+
+![Comparação de uso de CPU nas versões 1.2.0 e 1.2.1 com e sem legenda](docs/imagens/1.2.1/cpu.svg)
+
+| Cenário | CPU 1.2.0 | CPU 1.2.1 | RAM 1.2.0 | RAM 1.2.1 |
+| --- | ---: | ---: | ---: | ---: |
+| Sem legenda | 4,50% | **3,60%** | 157,95 MiB | 158,12 MiB |
+| Com legenda SRT | 8,18% | **3,48%** | 159,49 MiB | 159,30 MiB |
+
+Na máquina de teste, a CPU média caiu **57,4% com legendas** e **20,1% sem legendas** em relação à 1.2.0. A diferença média de memória ficou abaixo de 0,2 MiB nos dois cenários.
+
+Foram 16 medições válidas de aproximadamente oito segundos, em ordem alternada, com o mesmo vídeo sintético H.264 de 1920 × 1080 a 30 fps, janela visível e áudio silenciado. A CPU corresponde à parcela da capacidade total dos quatro processadores lógicos e a RAM à memória residente do processo. Uma rodada foi refeita após uma janela exceder quatro segundos para fechar. A causa não foi confirmada. Os resultados variam conforme o PC e o arquivo.
+
+[Dados das 16 execuções](docs/desempenho-1.2.1.csv) · [Atalhos](docs/GUIA.md#controles) · [Compilação e testes](docs/GUIA.md#compilação-e-verificação) · [Licenças de terceiros](NOTICE)

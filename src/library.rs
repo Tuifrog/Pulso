@@ -56,7 +56,7 @@ impl Track {
 }
 pub fn kind(p: &Path) -> Option<bool> {
     match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "mp3" => Some(false),
+        "mp3" | "wav" | "flac" | "m4a" | "aac" | "wma" => Some(false),
         "mp4" | "mkv" | "m4v" | "mov" | "avi" | "wmv" | "asf" | "webm" | "ts" | "m2ts" | "mts"
         | "mpls" | "mpg" | "mpeg" | "m2v" | "3gp" | "3g2" | "vob" => Some(true),
         _ => None,
@@ -202,92 +202,190 @@ impl Default for Library {
         }
     }
 }
+// The lock belongs to the session, not to biblioteca.dat, which is replaced on save.
+pub struct Store {
+    path: PathBuf,
+    lock: Option<fs::File>,
+    previous: Option<Vec<u8>>,
+    pub warning: Option<&'static str>,
+}
+impl Store {
+    fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn open(path: PathBuf) -> (Self, Library) {
+        let acquire = || -> io::Result<fs::File> {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            let lock = fs::File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path.with_extension("lock"))?;
+            lock.try_lock()?;
+            Ok(lock)
+        };
+        let lock = acquire().ok();
+        let mut store = Self {
+            path,
+            lock,
+            previous: None,
+            warning: None,
+        };
+        let library = match Self::read(&store.path).and_then(|data| {
+            let lib = match &data {
+                Some(bytes) => Library::decode(bytes)?,
+                None => Library::default(),
+            };
+            store.previous = data;
+            Ok(lib)
+        }) {
+            Ok(lib) => lib,
+            Err(_) => {
+                store.warning = Some("Falha ao ler a biblioteca. O original foi preservado. Confira biblioteca.dat e biblioteca.bak.");
+                Library::default()
+            }
+        };
+        if store.lock.is_none() && store.warning.is_none() {
+            store.warning = Some("Biblioteca em uso ou sem permissão de gravação. As alterações desta janela não serão salvas.");
+        }
+        (store, library)
+    }
+    fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&tmp)?;
+        let result = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        result
+    }
+    pub fn save(&mut self, lib: &Library) -> io::Result<()> {
+        if self.warning.is_some() || self.lock.is_none() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let bytes = lib.encode()?;
+        if self.previous.as_ref() == Some(&bytes) {
+            return Ok(());
+        }
+        if Self::read(&self.path)? != self.previous {
+            self.warning = Some(
+                "Outra aplicação alterou a biblioteca. Reabra o Pulso para ler as alterações.",
+            );
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if let Some(old) = &self.previous {
+            Self::replace(&self.path.with_extension("bak"), old)?;
+        }
+        Self::replace(&self.path, &bytes)?;
+        self.previous = Some(bytes);
+        Ok(())
+    }
+}
+
 impl Library {
-    pub fn load(file: &Path) -> Self {
-        let mut l = Self::default();
-        if let Ok(t) = fs::read_to_string(file) {
-            let mut lines = t.lines();
-            if let Some(h) = lines.next() {
-                let mut h = h.split_whitespace();
-                l.vol = h.next().and_then(|s| s.parse().ok()).unwrap_or(65).min(100);
-                l.shuffle = h.next() == Some("1");
-                l.repeat = h.next().and_then(|s| s.parse().ok()).unwrap_or(0).min(2);
-                l.video = h.next() == Some("1");
-                l.current = h.next().and_then(|s| s.parse().ok());
-                for order in &mut l.order {
-                    *order = h
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .filter(|&n| n < ORDER.len())
-                        .unwrap_or(0)
-                }
-            }
-            for s in lines {
-                let mut data = s.splitn(4, '\t');
-                let favorite = data.next() == Some("1");
-                let ms = data
-                    .next()
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or(0)
-                    .clamp(0, 1_000_000_000_000);
-                let resume = data
-                    .next()
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or(0)
-                    .clamp(0, ms);
-                if let Some(p) = data.next() {
-                    let file = PathBuf::from(p);
-                    if let Some(video) = kind(&file) {
-                        l.tracks.push(Track {
-                            file,
-                            video,
-                            favorite,
-                            ms,
-                            resume,
-                            info: Info::default(),
-                        })
-                    }
-                }
-            }
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+        let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+        let mut lines = text.trim_start_matches('\u{feff}').lines();
+        let header = lines
+            .next()
+            .ok_or_else(invalid)?
+            .split_whitespace()
+            .map(str::parse::<usize>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| invalid())?;
+        if !(5..=7).contains(&header.len())
+            || header[0] > 100
+            || header[1] > 1
+            || header[2] > 2
+            || header[3] > 1
+            || header[5..].iter().any(|&n| n >= ORDER.len())
+        {
+            return Err(invalid());
+        }
+        let mut l = Self {
+            vol: header[0] as u8,
+            shuffle: header[1] != 0,
+            repeat: header[2] as u8,
+            video: header[3] != 0,
+            current: Some(header[4]),
+            ..Self::default()
+        };
+        for (slot, value) in l.order.iter_mut().zip(&header[5..]) {
+            *slot = *value;
+        }
+        for line in lines {
+            let mut data = line.splitn(4, '\t');
+            let favorite = match data.next() {
+                Some("0") => false,
+                Some("1") => true,
+                _ => return Err(invalid()),
+            };
+            let mut number = || {
+                data.next()
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .filter(|v| (0..=1_000_000_000_000).contains(v))
+                    .ok_or_else(invalid)
+            };
+            let ms = number()?;
+            let resume = number()?.min(ms);
+            let file = PathBuf::from(
+                data.next()
+                    .filter(|p| !p.contains(['\0', '\t', '\r']))
+                    .ok_or_else(invalid)?,
+            );
+            let video = kind(&file).ok_or_else(invalid)?;
+            l.tracks.push(Track {
+                file,
+                video,
+                favorite,
+                ms,
+                resume,
+                info: Info::default(),
+            });
         }
         l.current = l.current.filter(|&n| n < l.tracks.len());
         l.filter();
         if let Some(i) = l.current {
             l.make_queue(i)
         }
-        l
+        Ok(l)
     }
-    pub fn save(&self, file: &Path) -> io::Result<()> {
-        if let Some(p) = file.parent() {
-            fs::create_dir_all(p)?
-        }
-        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-        {
-            let mut w = BufWriter::new(fs::File::create(&tmp)?);
+    fn encode(&self) -> io::Result<Vec<u8>> {
+        let mut w = Vec::new();
+        writeln!(
+            w,
+            "{} {} {} {} {} {} {}",
+            self.vol,
+            self.shuffle as u8,
+            self.repeat,
+            self.video as u8,
+            self.current.unwrap_or(usize::MAX),
+            self.order[0],
+            self.order[1]
+        )?;
+        for t in &self.tracks {
             writeln!(
                 w,
-                "{} {} {} {} {} {} {}",
-                self.vol,
-                self.shuffle as u8,
-                self.repeat,
-                self.video as u8,
-                self.current.unwrap_or(usize::MAX),
-                self.order[0],
-                self.order[1]
-            )?;
-            for t in &self.tracks {
-                writeln!(
-                    w,
-                    "{}\t{}\t{}\t{}",
-                    t.favorite as u8,
-                    t.ms,
-                    t.resume,
-                    t.file.display()
-                )?
-            }
-            w.flush()?;
+                "{}\t{}\t{}\t{}",
+                t.favorite as u8,
+                t.ms,
+                t.resume,
+                t.file.display()
+            )?
         }
-        fs::rename(tmp, file)
+        Ok(w)
     }
     pub fn export(&self, path: &Path) -> io::Result<()> {
         let mut w = BufWriter::new(fs::File::create(path)?);
@@ -532,13 +630,55 @@ mod tests {
         l.tracks[0].favorite = true;
         l.vol = 38;
         let p = std::env::temp_dir().join(format!("pulso-test-{}.dat", std::process::id()));
-        l.save(&p).unwrap();
-        let mut r = Library::load(&p);
+        let (mut store, _) = Store::open(p.clone());
+        store.save(&l).unwrap();
+        drop(store);
+        let (store, mut r) = Store::open(p.clone());
+        assert!(store.warning.is_none());
+        drop(store);
+        fs::remove_file(p.with_extension("lock")).unwrap();
         fs::remove_file(p).unwrap();
         r.fav = true;
         r.filter();
         assert_eq!(r.visible, [0]);
         assert_eq!(r.vol, 38)
+    }
+    #[test]
+    fn protected_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "pulso-store-{}-{}",
+            std::process::id(),
+            Library::default().seed
+        ));
+        fs::create_dir(&dir).unwrap();
+        let p = dir.join("biblioteca.dat");
+        for bad in [
+            b"\xff".as_slice(),
+            b"",
+            b"65 0 0 0 0\n0\t0\t0\tbroken",
+            b"invalid header",
+        ] {
+            fs::write(&p, bad).unwrap();
+            let (mut store, lib) = Store::open(p.clone());
+            assert!(store.save(&lib).is_err());
+            assert_eq!(fs::read(&p).unwrap(), bad);
+        }
+        let legacy = b"60 0 0 0 0\n1\t5000\t0\tmusic.mp3\n";
+        fs::write(&p, legacy).unwrap();
+        let (mut first, mut lib) = Store::open(p.clone());
+        assert_eq!(lib.tracks.len(), 1);
+        let (mut second, stale) = Store::open(p.clone());
+        lib.vol = 80;
+        first.save(&lib).unwrap();
+        assert_eq!(fs::read(p.with_extension("bak")).unwrap(), legacy);
+        assert!(second.save(&stale).is_err());
+        assert_eq!(Library::decode(&fs::read(&p).unwrap()).unwrap().vol, 80);
+        fs::write(&p, legacy).unwrap();
+        lib.vol = 70;
+        assert!(first.save(&lib).is_err());
+        assert_eq!(fs::read(&p).unwrap(), legacy);
+        drop((first, second));
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn imported_order() {

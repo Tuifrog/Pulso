@@ -77,7 +77,25 @@ unsafe fn sidecar(f: &IWICImagingFactory, p: &Path, edge: u32) -> Option<Image> 
         .ok()?;
     scale(f, decoder.GetFrame(0).ok()?.cast().ok()?, edge)
 }
+fn retry<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
+    for delay in [0, 80, 240, 500] {
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        if let Some(value) = read() {
+            return Some(value);
+        }
+    }
+    None
+}
 unsafe fn thumbnail(f: &IWICImagingFactory, p: &Path, edge: u32) -> Option<Image> {
+    if !p.is_file() {
+        return None;
+    }
+    // Recreate the shell item after a transient miss, exclusively on the art worker.
+    retry(|| shell_image(f, p, edge))
+}
+unsafe fn shell_image(f: &IWICImagingFactory, p: &Path, edge: u32) -> Option<Image> {
     let shell: IShellItemImageFactory =
         SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None).ok()?;
     let bitmap = shell
@@ -131,7 +149,7 @@ unsafe fn load(f: &IWICImagingFactory, path: &Path, large: bool) -> Option<Image
             }
         }
     }
-    if song {
+    if crate::library::kind(path) != Some(true) {
         return None;
     }
     if disc::ext(path, "mpls") {
@@ -235,6 +253,18 @@ impl Cache {
         };
         item?.1.as_ref()
     }
+}
+#[test]
+fn transient_thumbnail() {
+    let mut attempts = 0;
+    assert_eq!(
+        retry(|| {
+            attempts += 1;
+            (attempts == 2).then_some(42)
+        }),
+        Some(42)
+    );
+    assert_eq!(attempts, 2);
 }
 #[test]
 #[ignore = "requires PULSO_SAMPLES"]

@@ -12,7 +12,7 @@ unsafe{
     for (i,name) in ["disco/BDMV/STREAM/00001.m2ts","disco/BDMV/STREAM/00002.m2ts","sample.mkv","sample.mov","sample.m4v","sample.avi","sample.wmv","sample.ts","sample.webm"].iter().enumerate(){
         let id=i as u64+1;
         eprintln!("Testing {name}");
-        engine.send(Command::Load(id,dir.join(name.replace('/',"\\")),0));
+        engine.send(Command::Load(id,dir.join(name.replace('/',"\\")),0,None,true));
         let now=Instant::now();let mut video=false;
         'file:while now.elapsed().as_secs()<6{
             let mut msg=MSG::default();
@@ -41,7 +41,7 @@ fn bluray_continuous_playback(){
         let f=crate::disc::main_feature(&dir).unwrap();
         let h=CreateWindowExW(0,w!("STATIC"),w!("Teste BDMV"),WS_POPUP,0,0,640,360,null_mut(),null_mut(),null_mut(),std::ptr::null());
         let mut engine=Engine::new(0,h as usize);
-        engine.send(Command::Volume(0));engine.send(Command::Load(50,f,0));
+        engine.send(Command::Volume(0));engine.send(Command::Load(50,f,0,None,true));
         let now=Instant::now();let mut segments=0;let mut done=false;let mut has_second=false;
         while now.elapsed().as_secs()<19&&!done{
             let mut msg=MSG::default();

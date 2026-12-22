@@ -8,6 +8,7 @@ mod disc;
 mod engine;
 mod library;
 mod paint;
+mod subtitles;
 mod tags;
 use engine::{Command, Engine, Event};
 use library::{time, Library};
@@ -131,6 +132,7 @@ type Batch = (Vec<(PathBuf, tags::Info)>, bool, bool, bool);
 struct App {
     hwnd: HWND,
     screen: HWND,
+    engine_size: (i32, i32),
     dpi: i32,
     w: i32,
     h: i32,
@@ -140,7 +142,12 @@ struct App {
     art: art::Cache,
     engine: Engine,
     lib: Library,
-    path: PathBuf,
+    store: library::Store,
+    audio: Vec<String>,
+    selected: Option<usize>,
+    previous_audio: Option<usize>,
+    captions: subtitles::Captions,
+    show_captions: bool,
     serial: u64,
     loaded: bool,
     on: bool,
@@ -162,7 +169,7 @@ struct App {
 }
 impl App {
     fn new(hwnd: HWND, screen: HWND, path: PathBuf) -> Self {
-        let lib = Library::load(&path);
+        let (store, lib) = library::Store::open(path);
         let engine = Engine::new(hwnd as usize, screen as usize);
         engine.send(Command::Volume(lib.vol));
         let (tx, rx) = mpsc::channel();
@@ -174,6 +181,7 @@ impl App {
             art: art::Cache::new(hwnd as usize),
             hwnd,
             screen,
+            engine_size: (0, 0),
             dpi: 96,
             w: 1080,
             h: 710,
@@ -182,7 +190,12 @@ impl App {
             placement: WINDOWPLACEMENT::default(),
             engine,
             lib,
-            path,
+            store,
+            audio: Vec::new(),
+            selected: None,
+            previous_audio: None,
+            captions: subtitles::Captions::default(),
+            show_captions: true,
             serial: 0,
             loaded: false,
             on: false,
@@ -270,17 +283,61 @@ impl App {
             InvalidateRect(self.hwnd, null(), 0);
         }
     }
+    fn caption_height(&self) -> i32 {
+        if self.video && self.show_captions && self.captions.present() {
+            if self.full {
+                100
+            } else {
+                78
+            }
+        } else {
+            0
+        }
+    }
+    fn invalidate(&self, left: i32, top: i32, right: i32, bottom: i32) {
+        let rect = RECT {
+            left: self.px(left),
+            top: self.px(top),
+            right: self.px(right),
+            bottom: self.px(bottom),
+        };
+        unsafe {
+            InvalidateRect(self.hwnd, &rect, 0);
+        }
+    }
     fn bar(&self) {
         if !self.hidden {
-            unsafe {
-                let r = RECT {
-                    left: 0,
-                    top: self.px(self.h - BAR),
-                    right: self.px(self.w + 2),
-                    bottom: self.px(self.h + 2),
-                };
-                InvalidateRect(self.hwnd, &r, 0);
-            }
+            self.invalidate(0, self.layout().bottom(), self.w + 2, self.h + 2);
+        }
+    }
+    fn progress_pixel(&self, ms: i64) -> i32 {
+        if self.duration <= 0 {
+            return 0;
+        }
+        let span = (self.w - 152).max(0);
+        (i64::from(span) * ms.clamp(0, self.duration) / self.duration) as i32
+    }
+    fn update_position(&mut self, ms: i64) {
+        let old = std::mem::replace(&mut self.position, ms);
+        if old == ms {
+            return;
+        }
+        let layout = self.layout();
+        let b = layout.bottom();
+        let height = self.caption_height();
+        if height > 0 && self.captions.at(old) != self.captions.at(ms) {
+            self.invalidate(0, b - height, layout.split(), b);
+        }
+        if self.hidden || self.drag_pos.is_some() {
+            return;
+        }
+        if old / 1000 != ms / 1000 {
+            self.invalidate(0, b + 6, 74, b + 41);
+        }
+        let from = self.progress_pixel(old);
+        let to = self.progress_pixel(ms);
+        if from != to {
+            self.invalidate(68 + from.min(to), b + 16, 85 + from.max(to), b + 32);
         }
     }
     fn fit(&mut self) {
@@ -318,7 +375,9 @@ impl App {
                 self.resize()
             }
             let layout = self.layout();
-            if clip.top < self.px(layout.bottom()) {
+            if clip.top < self.px(layout.bottom())
+                && (!self.video || clip.right > self.px(layout.split()))
+            {
                 let hero = self
                     .lib
                     .current
@@ -348,7 +407,10 @@ impl App {
             self.h = (rc.bottom * 96 + self.dpi - 1) / self.dpi;
             let l = self.layout();
             self.fit();
-            let (w, h) = (self.px(l.split()), self.px(l.bottom()) - self.px(l.top()));
+            let (w, h) = (
+                self.px(l.split()),
+                self.px(l.bottom() - self.caption_height()) - self.px(l.top()),
+            );
             SetWindowPos(
                 self.screen,
                 null_mut(),
@@ -364,7 +426,10 @@ impl App {
                         SWP_HIDEWINDOW
                     },
             );
-            self.engine.send(Command::Resize(w, h));
+            if self.engine_size != (w, h) {
+                self.engine_size = (w, h);
+                self.engine.send(Command::Resize(w, h));
+            }
             self.redraw();
         }
     }
@@ -448,8 +513,21 @@ impl App {
     }
     fn save(&mut self) {
         self.remember();
-        if self.lib.save(&self.path).is_err() {
-            self.error = "Falha ao salvar a biblioteca".into()
+        if self.store.warning.is_none() && self.store.save(&self.lib).is_err() {
+            let message = self.store.warning.unwrap_or(
+                "Falha ao salvar a biblioteca. Confira o espaço em disco e as permissões da pasta.",
+            );
+            self.error = message.into();
+            if !cfg!(test) {
+                unsafe {
+                    MessageBoxW(
+                        self.hwnd,
+                        wide(message).as_ptr(),
+                        w!("Pulso"),
+                        MB_ICONWARNING,
+                    );
+                }
+            }
         }
         self.saving = false;
         unsafe {
@@ -511,8 +589,22 @@ impl App {
         self.video = false;
         self.loaded = true;
         self.on = true;
-        self.engine
-            .send(Command::Load(self.serial, t.file.clone(), self.position));
+        self.audio.clear();
+        self.previous_audio = None;
+        self.selected = None;
+        self.captions = if t.video {
+            subtitles::Captions::discover(&t.file)
+        } else {
+            subtitles::Captions::default()
+        };
+        self.show_captions = true;
+        self.engine.send(Command::Load(
+            self.serial,
+            t.file.clone(),
+            self.position,
+            None,
+            true,
+        ));
         self.follow();
         self.hidden = false;
         self.resize();
@@ -527,6 +619,10 @@ impl App {
         self.position = 0;
         self.on = false;
         self.loaded = false;
+        self.audio.clear();
+        self.previous_audio = None;
+        self.selected = None;
+        self.captions = subtitles::Captions::default();
         self.video = false;
         self.hidden = false;
         self.resize();
@@ -546,11 +642,16 @@ impl App {
         }
     }
     fn events(&mut self) {
+        self.engine.acknowledge_wake();
         while let Ok((id, e)) = self.engine.rx.try_recv() {
             if id != self.serial {
                 continue;
             }
             match e {
+                Event::Audio(labels, n) => {
+                    self.audio = labels;
+                    self.selected = n;
+                }
                 Event::Ready(ms, v) => {
                     self.duration = ms;
                     self.video = v;
@@ -561,8 +662,8 @@ impl App {
                     self.show_controls()
                 }
                 Event::Time(t) => {
-                    self.position = t.min(self.duration.max(0));
-                    self.bar();
+                    self.previous_audio = None;
+                    self.update_position(t.min(self.duration.max(0)));
                 }
                 Event::Playing(p) => {
                     self.on = p;
@@ -571,6 +672,23 @@ impl App {
                 }
                 Event::End => self.step(false, true),
                 Event::Error(e) => {
+                    if let (Some(n), Some(i)) = (self.previous_audio.take(), self.lib.current) {
+                        self.serial += 1;
+                        self.selected = None;
+                        self.engine.send(Command::Load(
+                            self.serial,
+                            self.lib.tracks[i].file.clone(),
+                            self.position,
+                            Some(n),
+                            self.on,
+                        ));
+                        if !cfg!(test) {
+                            unsafe {
+                                MessageBoxW(self.hwnd,w!("Não foi possível abrir a faixa escolhida. Tentando a anterior."),w!("Pulso"),MB_ICONWARNING);
+                            }
+                        }
+                        continue;
+                    }
                     self.stop();
                     self.error = format!("Falha no arquivo ou codec. {e}");
                     self.redraw()
@@ -580,7 +698,7 @@ impl App {
     }
     fn seek(&mut self, t: i64) {
         if self.loaded && self.duration > 0 {
-            self.position = t.clamp(0, self.duration - 1);
+            self.update_position(t.clamp(0, self.duration - 1));
             self.engine.send(Command::Seek(self.position));
             self.bar()
         }
@@ -768,6 +886,70 @@ impl App {
         }
         self.redraw()
     }
+    fn switch_audio(&mut self, n: usize) {
+        if !self.loaded
+            || n >= self.audio.len()
+            || self.selected.is_none()
+            || self.selected == Some(n)
+        {
+            return;
+        }
+        let Some(i) = self.lib.current else {
+            return;
+        };
+        self.serial += 1;
+        self.previous_audio = self.selected;
+        self.selected = None;
+        self.engine.send(Command::Load(
+            self.serial,
+            self.lib.tracks[i].file.clone(),
+            self.position,
+            Some(n),
+            self.on,
+        ));
+    }
+    unsafe fn choose_audio(&mut self) {
+        if self.audio.is_empty() {
+            MessageBoxW(
+                self.hwnd,
+                w!("Nenhuma faixa de áudio disponível."),
+                w!("Pulso"),
+                MB_ICONINFORMATION,
+            );
+        } else if let Some(n) = dialog::audio(self.hwnd, &self.audio, self.selected) {
+            self.switch_audio(n);
+        }
+    }
+    unsafe fn subtitle(&mut self, open: bool) {
+        if !self.video {
+            MessageBoxW(
+                self.hwnd,
+                w!("Abra um vídeo para usar legendas."),
+                w!("Pulso"),
+                MB_ICONINFORMATION,
+            );
+            return;
+        }
+        if open || !self.captions.present() {
+            let Some(path) = dialog::subtitle(self.hwnd) else {
+                return;
+            };
+            let Some(captions) = subtitles::Captions::load(&path) else {
+                MessageBoxW(
+                    self.hwnd,
+                    w!("Verifique se a legenda está em SRT ou WebVTT, UTF-8, com até 4 MiB."),
+                    w!("Pulso"),
+                    MB_ICONWARNING,
+                );
+                return;
+            };
+            self.captions = captions;
+            self.show_captions = true;
+        } else {
+            self.show_captions = !self.show_captions;
+        }
+        self.resize();
+    }
     fn menu(&mut self, row: Option<usize>) {
         unsafe {
             match (dialog::menu(self.hwnd, row.is_some()), row) {
@@ -832,6 +1014,9 @@ impl App {
                     }
                 }
                 (10, _) => self.rescan(),
+                (11, _) => self.choose_audio(),
+                (12, _) => self.subtitle(true),
+                (13, _) => self.subtitle(false),
                 (7, _) => self.help(),
                 _ => (),
             }
@@ -840,7 +1025,7 @@ impl App {
     }
     fn help(&self) {
         unsafe {
-            MessageBoxW(self.hwnd,w!("Espaço     Reproduzir ou pausar\n← / →     Voltar ou avançar 5 segundos\n↑ / ↓     Volume     ·     M     Mudo\nCtrl + ← / →     Anterior ou próxima\nS     Aleatório     ·     R     Repetição\nF ou F11     Tela cheia     ·     Esc     Voltar\nCtrl + O     Abrir     ·     Ctrl + P     Pasta\nCtrl + F     Buscar     ·     Enter     Primeiro resultado\nBotão direito na faixa     Mais opções\nClique no vídeo     Reproduzir ou pausar\nDuplo clique no vídeo     Tela cheia"),w!("Pulso   ·   Atalhos"),MB_OK);
+            MessageBoxW(self.hwnd,w!("A     Faixa de áudio\nCtrl + L     Abrir legenda     ·     L     Mostrar ou ocultar\nEspaço     Reproduzir ou pausar\n← / →     Voltar ou avançar 5 segundos\n↑ / ↓     Volume     ·     M     Mudo\nCtrl + ← / →     Anterior ou próxima\nS     Aleatório     ·     R     Repetição\nF ou F11     Tela cheia     ·     Esc     Voltar\nCtrl + O     Abrir     ·     Ctrl + P     Pasta\nCtrl + F     Buscar     ·     Enter     Primeiro resultado\nBotão direito na faixa     Mais opções\nClique no vídeo     Reproduzir ou pausar\nDuplo clique no vídeo     Tela cheia"),w!("Pulso   ·   Atalhos"),MB_OK);
         }
     }
 }
@@ -939,6 +1124,7 @@ impl App {
         let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
         if ctrl {
             match k {
+                76 => self.subtitle(true),
                 79 => self.act(Action::Open),
                 80 => self.act(Action::Folder),
                 70 => self.act(Action::Search),
@@ -979,6 +1165,8 @@ impl App {
             39 => self.seek(self.position + 5000),
             38 => self.volume(self.lib.vol as i32 + 5),
             40 => self.volume(self.lib.vol as i32 - 5),
+            65 => self.choose_audio(),
+            76 => self.subtitle(false),
             77 => self.act(Action::Mute),
             70 | 122 => self.act(Action::Full),
             83 => self.act(Action::Shuffle),
@@ -1250,6 +1438,23 @@ fn main() {
             .join("Pulso")
             .join("biblioteca.dat");
         let mut a = App::new(hwnd, screen, path);
+        if let Some(reason) = a.store.warning {
+            SetWindowTextW(
+                hwnd,
+                wide(concat!(
+                    "Pulso ",
+                    env!("CARGO_PKG_VERSION"),
+                    " · Somente leitura"
+                ))
+                .as_ptr(),
+            );
+            MessageBoxW(
+                hwnd,
+                wide(reason).as_ptr(),
+                w!("Pulso · Somente leitura"),
+                MB_ICONWARNING,
+            );
+        }
         a.resize();
         a.follow();
         let paths = std::env::args_os()

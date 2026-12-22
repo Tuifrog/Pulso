@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 314" width="900" height="314" role="img" aria-labelledby="title desc">
+<title id="title">Uso médio de CPU durante reprodução em Full HD</title>
+<desc id="desc">Sem legenda, queda de 4,50 para 3,60 por cento. Com SRT, queda de 8,18 para 3,48 por cento.</desc>
+<rect width="900" height="314" rx="16" fill="#101317"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f2f5f7">
+<text x="30" y="42" font-size="23" font-weight="bold">CPU média em vídeo Full HD</text>
+<g font-size="16"><circle cx="636" cy="35" r="7" fill="#99afcc"/><text x="652" y="41">1.2.0</text><circle cx="754" cy="35" r="7" fill="#72e6c0"/><text x="770" y="41">1.2.1</text></g>
+<path stroke="#39434b" d="M30 63H870 M190 80V254"/>
+<g font-size="18"><text x="30" y="122">Sem legenda</text><text x="30" y="219">Com SRT</text></g>
+<rect x="191" y="85" width="324.054" height="23" rx="4" fill="#99afcc"/><text x="528.054" y="103" font-size="18" font-weight="bold">4,50%</text>
+<rect x="191" y="120" width="259.038" height="23" rx="4" fill="#72e6c0"/><text x="463.038" y="138" font-size="18" font-weight="bold">3,60%</text>
+<rect x="191" y="182" width="589.0319999999999" height="23" rx="4" fill="#99afcc"/><text x="793.0319999999999" y="200" font-size="18" font-weight="bold">8,18%</text>
+<rect x="191" y="217" width="250.83" height="23" rx="4" fill="#72e6c0"/><text x="454.83000000000004" y="235" font-size="18" font-weight="bold">3,48%</text>
+<text x="30" y="288" font-size="15" fill="#b4c0cf">Mesma máquina e vídeo H.264 a 30 fps · Janela visível · Quatro medições por cenário</text>
+</g></svg>
