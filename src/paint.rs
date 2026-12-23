@@ -72,7 +72,25 @@ impl Buffer {
         if mem.is_null() {
             return None;
         }
-        let bmp = CreateCompatibleBitmap(dc, w, h);
+        Self::select(mem, CreateCompatibleBitmap(dc, w, h))
+    }
+    unsafe fn surface(dc: HDC, w: i32, h: i32) -> Option<(Self, *mut u32)> {
+        let mem = CreateCompatibleDC(dc);
+        if mem.is_null() {
+            return None;
+        }
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let mut pixels = null_mut();
+        let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
+        let buf = Self::select(mem, bmp)?;
+        (!pixels.is_null()).then_some((buf, pixels.cast()))
+    }
+    unsafe fn select(mem: HDC, bmp: HBITMAP) -> Option<Self> {
         if bmp.is_null() {
             DeleteDC(mem);
             return None;
@@ -245,14 +263,15 @@ impl Canvas {
             );
         }
     }
-    fn artwork(self, x: i32, y: i32, n: i32, video: bool, seed: usize) {
+    fn artwork(self, x: i32, y: i32, n: i32, video: bool, seed: usize, compact: bool) {
         const N: i32 = 512;
         thread_local! {static COVER:RefCell<(usize,Vec<u32>)>=const{RefCell::new((usize::MAX,Vec::new()))};}
         let palette = if video { 2 } else { seed % 2 };
         COVER.with_borrow_mut(|(key, pixels)| {
-            if *key != palette {
-                cover(palette, pixels);
-                *key = palette;
+            let variant = palette + 3 * usize::from(compact);
+            if *key != variant {
+                cover(palette, pixels, compact);
+                *key = variant;
             }
             let mut info = BITMAPINFO::default();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as _;
@@ -283,7 +302,7 @@ impl Canvas {
     }
 }
 // A procedurally drawn sleeve. One reusable raster, independent of the library size.
-fn cover(palette: usize, pix: &mut Vec<u32>) {
+fn cover(palette: usize, pix: &mut Vec<u32>, compact: bool) {
     pix.resize(512 * 512, 0);
     let mut rand = 872345u32;
     let sky = [
@@ -308,7 +327,7 @@ fn cover(palette: usize, pix: &mut Vec<u32>) {
         for j in 0..512 {
             let y = j as f32 / 512.;
             let gap = |z: f32| ((z - 0.5).abs() - 0.445).max(0.);
-            if gap(x).powi(2) + gap(y).powi(2) > 0.055f32.powi(2) {
+            if !compact && gap(x).powi(2) + gap(y).powi(2) > 0.055f32.powi(2) {
                 pix[j * 512 + i] = BG;
                 continue;
             }
@@ -317,9 +336,18 @@ fn cover(palette: usize, pix: &mut Vec<u32>) {
             rand ^= rand << 5;
             let noise = (rand % 15) as i32 - 7;
             let mut color = 0;
-            let d = ((x - 0.60).powi(2) + (y - 0.35).powi(2)).sqrt();
-            let mut base = if d < 0.157 { Some(sky[2]) } else { None };
-            if d > 0.19 && d < 0.56 && (d * 47.).fract() < 0.066 {
+            let (cx, cy, radius) = if compact {
+                (0.5, 0.32, 0.135)
+            } else {
+                (0.60, 0.35, 0.157)
+            };
+            let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+            let mut base = if d < radius { Some(sky[2]) } else { None };
+            if compact {
+                if d > 0.16 && (d * 31.).fract() < 0.06 {
+                    base = Some(0x79beb0);
+                }
+            } else if d > 0.19 && d < 0.56 && (d * 47.).fract() < 0.066 {
                 base = Some(0xb2dfce)
             }
             if rand.is_multiple_of(2003) && y < 0.42 {
@@ -341,11 +369,60 @@ fn cover(palette: usize, pix: &mut Vec<u32>) {
         }
     }
 }
+// Blend directly into the top-down BGR surface. Alpha runs from 0 to 256.
+fn tint(pixel: u32, color: u32, alpha: u32) -> u32 {
+    let mix = |mask: u32| (((pixel & mask) * (256 - alpha) + (color & mask) * alpha) >> 8) & mask;
+    mix(0xff00ff) | mix(0x00ff00)
+}
+
+fn shade_cover(pixels: &mut [u32], side: usize, hot: bool) {
+    use tray::{BUTTON_RADIUS, BUTTON_X, BUTTON_Y, WIDTH};
+    let scale = side as f32 / WIDTH as f32;
+    for (i, row) in pixels.chunks_exact_mut(side).enumerate() {
+        let y = (i as f32 + 0.5) / scale;
+        // Leave the top of the cover untouched. The fade is strong enough for white sleeves.
+        let t = ((y - 91.) / 145.).clamp(0., 1.);
+        let fade = (239. * t * t * (3. - 2. * t)) as u32;
+        if fade != 0 {
+            for pixel in row.iter_mut() {
+                *pixel = tint(*pixel, 0x00151c, fade);
+            }
+        }
+        let pill = (y - 27.).abs() < 12.;
+        let play = (y - BUTTON_Y as f32).abs() <= BUTTON_RADIUS as f32 + 1.;
+        if !pill && !play {
+            continue;
+        }
+        for (j, pixel) in row.iter_mut().enumerate() {
+            let x = (j as f32 + 0.5) / scale;
+            let (dx, dy, r, color, opacity) = if pill {
+                (x - x.clamp(27., 105.), y - 27., 11., 0x02282b, 198.)
+            } else {
+                (
+                    x - BUTTON_X as f32,
+                    y - BUTTON_Y as f32,
+                    BUTTON_RADIUS as f32,
+                    if hot { 0xaff6dc } else { MINT },
+                    256.,
+                )
+            };
+            if dx.abs() > r + 1. {
+                continue;
+            }
+            let edge = ((r - (dx * dx + dy * dy).sqrt()) * scale + 0.5).clamp(0., 1.);
+            *pixel = tint(*pixel, color, (edge * opacity) as u32);
+        }
+    }
+}
+
 pub unsafe fn compact(a: &App, hwnd: HWND, dc: HDC) {
     use tray::{BUTTON_X, BUTTON_Y, HEIGHT, WIDTH};
     let mut r = RECT::default();
     GetClientRect(hwnd, &mut r);
-    let Some(buf) = Buffer::new(dc, r.right, r.bottom) else {
+    if r.right <= 0 || r.right != r.bottom {
+        return;
+    }
+    let Some((buf, bits)) = Buffer::surface(dc, r.right, r.bottom) else {
         return;
     };
     let mem = buf.dc;
@@ -356,20 +433,28 @@ pub unsafe fn compact(a: &App, hwnd: HWND, dc: HDC) {
     SelectObject(mem, GetStockObject(NULL_PEN));
     SetBkMode(mem, TRANSPARENT as _);
     let c = Canvas(mem);
-    c.rect(0, 0, WIDTH, HEIGHT, 0, 0x3a424b);
-    c.rect(1, 1, WIDTH - 2, HEIGHT - 2, 0, PANEL);
     let current = a.lib.current.map(|i| &a.lib.tracks[i]);
     if let Some(im) = current.and_then(|t| a.art.get(t, true).or_else(|| a.art.get(t, false))) {
-        c.cover(14, 14, 84, 84, im, true);
+        c.cover(0, 0, WIDTH, HEIGHT, im, true);
     } else {
         c.artwork(
-            14,
-            14,
-            84,
+            0,
+            0,
+            WIDTH,
             current.is_some_and(|t| t.video),
             a.lib.current.unwrap_or(0),
+            true,
         );
     }
+    // Finish writes by GDI before accessing the bitmap's pixels on the CPU.
+    GdiFlush();
+    let side = r.right as usize;
+    shade_cover(
+        std::slice::from_raw_parts_mut(bits, side * side),
+        side,
+        a.tray.hot,
+    );
+
     let playing = a.loaded && a.on;
     let status = if playing {
         "TOCANDO"
@@ -378,17 +463,17 @@ pub unsafe fn compact(a: &App, hwnd: HWND, dc: HDC) {
     } else {
         "PULSO"
     };
-    c.label(113, 23, 175, status, 11, 700, MINT, 0);
-    c.label(
-        113,
-        45,
-        177,
-        current.map_or("Abrir Pulso", |t| t.title()),
-        17,
-        650,
-        LIGHT,
-        0,
-    );
+    for (i, h) in [5, 9, 12, 7].into_iter().enumerate() {
+        c.rect(24 + i as i32 * 4, 33 - h, 2, h, 1, MINT);
+    }
+    c.label(46, 27, 65, status, 11, 700, 0xffffff, 0);
+    let title = current.map_or("Abrir Pulso", |t| t.title());
+    let title_size = match title.chars().count() {
+        0..=13 => 20,
+        14..=18 => 17,
+        _ => 15,
+    };
+    c.label(16, 189, 176, title, title_size, 700, 0xffffff, 0);
     let left = if a.duration > 0 {
         format!(
             "{} restantes",
@@ -399,29 +484,38 @@ pub unsafe fn compact(a: &App, hwnd: HWND, dc: HDC) {
     } else {
         "Escolha uma faixa".into()
     };
-    c.label(113, 69, 177, &left, 13, 400, SUB, 0);
-    c.rect(113, 87, 172, 4, 2, 0x39434b);
-    if a.duration > 0 {
-        let progress = 172 * a.position.clamp(0, a.duration) / a.duration;
-        c.rect(113, 87, progress as i32, 4, 2, MINT);
+    c.label(16, 212, 176, &left, 14, 400, 0xf1f7f7, 0);
+    if playing {
+        for x in [BUTTON_X - 6, BUTTON_X + 2] {
+            c.rect(x, BUTTON_Y - 8, 3, 16, 2, 0x003538);
+        }
+    } else {
+        c.icon(BUTTON_X + 1, BUTTON_Y, "\u{e768}", 21, 0x003538);
     }
-    c.rect(
-        BUTTON_X - 23,
-        BUTTON_Y - 23,
-        46,
-        46,
-        23,
-        if a.tray.hot { 0xaff6dc } else { MINT },
-    );
-    c.icon(
-        BUTTON_X + if playing { 0 } else { 1 },
-        BUTTON_Y,
-        if playing { "\u{e769}" } else { "\u{e768}" },
-        20,
-        INK,
-    );
+    let span = WIDTH - 40;
+    let progress = if a.duration > 0 {
+        (i64::from(span) * a.position.clamp(0, a.duration) / a.duration) as i32
+    } else {
+        0
+    };
+    c.rect(18, 234, span + 4, 3, 2, 0x859798);
+    c.rect(18, 234, progress + 2, 3, 2, MINT);
+    c.rect(16 + progress, 232, 8, 8, 4, MINT);
     SetMapMode(mem, MM_TEXT);
     BitBlt(dc, 0, 0, r.right, r.bottom, mem, 0, 0, SRCCOPY);
+}
+
+#[test]
+fn mini_player_contrast() {
+    for side in [260, 390, 520] {
+        let mut pixels = vec![0xffffff; side * side];
+        shade_cover(&mut pixels, side, false);
+        let sample = |x: usize, y: usize| pixels[y * side / 260 * side + x * side / 260];
+        assert_eq!(sample(130, 80), 0xffffff);
+        assert!(sample(20, 180) & 255 < 120);
+        assert!(sample(45, 27) & 255 < 110);
+        assert_eq!(sample(222, 199), MINT);
+    }
 }
 
 pub fn draw(a: &App, dc: HDC, clip: RECT) {
@@ -766,6 +860,7 @@ pub fn draw(a: &App, dc: HDC, clip: RECT) {
                         n,
                         t.map_or(lib.video, |t| t.video),
                         lib.current.unwrap_or(0),
+                        false,
                     );
                 }
                 let title = t.map_or(

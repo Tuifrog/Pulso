@@ -1,16 +1,16 @@
-# Pulso 1.3.0
+# Pulso 1.3.1
 
 **Player portátil de músicas e vídeos para Windows 10 e 11 de 64 bits (x64).** Abra seus arquivos locais, organize álbuns e favoritos e continue um vídeo de onde parou. O Pulso funciona offline, sem instalador e sem cadastro.
 
-**[Baixar Pulso.exe · Windows x64](https://github.com/Tuifrog/Pulso/releases/download/v1.3.0/Pulso.exe)** · [Pacote portátil ZIP](https://github.com/Tuifrog/Pulso/releases/download/v1.3.0/Pulso-1.3.0-Windows-x64.zip) · [Notas da versão](https://github.com/Tuifrog/Pulso/releases/tag/v1.3.0) · [Guia completo](docs/GUIA.md)
+**[Baixar Pulso.exe · Windows x64](https://github.com/Tuifrog/Pulso/releases/download/v1.3.1/Pulso.exe)** · [Pacote portátil ZIP](https://github.com/Tuifrog/Pulso/releases/download/v1.3.1/Pulso-1.3.1-Windows-x64.zip) · [Notas da versão](https://github.com/Tuifrog/Pulso/releases/tag/v1.3.1) · [Guia completo](docs/GUIA.md)
 
-## Mini player da versão 1.3.0
+## Mini player da versão 1.3.1
 
 Ao minimizar, o Pulso sai da barra de tarefas e a música continua tocando. Passe o mouse sobre o ícone do Pulso junto ao relógio ou no menu **Mostrar ícones ocultos**. O painel exibe a capa, o nome da música, o tempo restante e o progresso. A posição do ícone segue as preferências do Windows.
 
 | Durante a reprodução | Em pausa |
 | --- | --- |
-| ![Controle compacto com capa, título, tempo restante e botão de pausa](docs/imagens/1.3.0/compact-playing.png) | ![Controle compacto com botão para retomar a música](docs/imagens/1.3.0/compact-paused.png) |
+| ![Controle compacto com capa, título, tempo restante e botão de pausa](docs/imagens/1.3.1/compact-playing.png) | ![Controle compacto com botão para retomar a música](docs/imagens/1.3.1/compact-paused.png) |
 
 Clique no botão redondo para pausar ou continuar. Clique na capa ou no ícone para restaurar a janela. Use o botão direito no ícone para abrir o player, pausar, continuar ou sair. Quando o ponteiro se afasta, o painel desaparece. O **X** da janela principal encerra o programa.
 
@@ -64,7 +64,7 @@ Coloque `Filme.srt` ou `Filme.vtt` na pasta de `Filme.mp4` para carregar a legen
 | ![Menu com opções de áudio, legenda, lista, Blu-ray e atualização de capas](docs/imagens/1.2.1/menu.jpg) | ![Seletor de áudio com faixas em inglês e português](docs/imagens/1.2.1/audio.jpg) |
 | **Ctrl + L** abre outra legenda. **L** mostra ou oculta o texto. | **A** troca a faixa mantendo a posição e o estado de pausa. |
 
-As imagens do mini player são da versão 1.3.0. As capturas da janela principal e dos menus são da 1.2.1. Todas usam mídia de demonstração.
+As imagens do mini player são da versão 1.3.1. As capturas da janela principal e dos menus são da 1.2.1. Todas usam mídia de demonstração.
 
 ## O que ele reproduz
 

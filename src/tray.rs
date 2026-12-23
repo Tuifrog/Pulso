@@ -7,10 +7,12 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4,
 };
 
-pub const WIDTH: i32 = 372;
-pub const HEIGHT: i32 = 112;
-pub const BUTTON_X: i32 = 331;
-pub const BUTTON_Y: i32 = 56;
+pub const WIDTH: i32 = 260;
+pub const HEIGHT: i32 = WIDTH;
+pub const BUTTON_X: i32 = 222;
+pub const BUTTON_Y: i32 = 199;
+pub const BUTTON_RADIUS: i32 = 21;
+const CORNER: i32 = 13;
 const ID: u32 = 1;
 const CALLBACK: u32 = WM_APP + 10;
 pub const EVENT: u32 = WM_APP + 11;
@@ -75,7 +77,8 @@ fn place(icon: RECT, work: RECT, dpi: i32) -> RECT {
 fn button(p: POINT, rect: RECT) -> bool {
     let x = p.x * WIDTH / rect.right.max(1) - BUTTON_X;
     let y = p.y * HEIGHT / rect.bottom.max(1) - BUTTON_Y;
-    x.abs() <= 25 && y.abs() <= 25 && x * x + y * y <= 25 * 25
+    let radius = BUTTON_RADIUS + 2;
+    x.abs() <= radius && y.abs() <= radius && x * x + y * y <= radius * radius
 }
 
 pub fn remaining(ms: i64, pos: i64) -> i64 {
@@ -208,6 +211,13 @@ impl Tray {
         let (mut dx, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let r = place(icon, info.rcWork, dx.max(96) as i32);
+        let side = r.right - r.left;
+        let diameter = 2 * CORNER * side / WIDTH;
+        let region = CreateRoundRectRgn(0, 0, side + 1, side + 1, diameter, diameter);
+        // The system owns the region if SetWindowRgn succeeds.
+        if !region.is_null() && SetWindowRgn(self.popup, region, 0) == 0 {
+            DeleteObject(region);
+        }
         self.visible = SetWindowPos(
             self.popup,
             HWND_TOPMOST,
@@ -399,6 +409,11 @@ unsafe fn capture(app: &App, name: &str) {
     let mut r = RECT::default();
     GetClientRect(hwnd, &mut r);
     let (w, h) = (r.right, r.bottom);
+    assert_eq!(w, h);
+    let region = CreateRectRgn(0, 0, 0, 0);
+    assert_ne!(GetWindowRgn(hwnd, region), 0);
+    assert_eq!(PtInRegion(region, 0, 0), 0);
+    assert_ne!(PtInRegion(region, w / 2, h / 2), 0);
     let screen = GetDC(null_mut());
     let mem = CreateCompatibleDC(screen);
     let mut info = BITMAPINFO::default();
@@ -411,6 +426,9 @@ unsafe fn capture(app: &App, name: &str) {
     let bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut data, null_mut(), 0);
     assert!(!bitmap.is_null());
     let old = SelectObject(mem, bitmap);
+    PatBlt(mem, 0, 0, w, h, BLACKNESS);
+    SelectClipRgn(mem, region);
+    DeleteObject(region);
     paint::compact(app, hwnd, mem);
     GdiFlush();
     let len = (w * h * 4) as usize;
@@ -493,7 +511,7 @@ fn minimize_preview_pause_restore() {
             let pt = (BUTTON_Y * r.bottom / HEIGHT) << 16 | (x * r.right / WIDTH);
             PostMessageW(popup, WM_LBUTTONUP, 0, pt as isize);
         };
-        wait(|a| a.position > 1200);
+        wait(|a| a.position > 3400);
         with_window(h, |a| capture(a, "compact-playing"));
         click(BUTTON_X);
         wait(|a| !a.on);
@@ -565,6 +583,8 @@ fn geometry_and_countdown() {
                     && r.top >= work.top
                     && r.bottom <= work.bottom
             );
+            assert_eq!(r.right - r.left, 260 * dpi / 96);
+            assert_eq!(r.bottom - r.top, r.right - r.left);
             let client = RECT {
                 right: r.right - r.left,
                 bottom: r.bottom - r.top,
