@@ -11,6 +11,7 @@ mod paint;
 mod subtitles;
 mod tags;
 mod tray;
+mod webm;
 use engine::{Command, Engine, Event};
 use library::{time, Library};
 use std::{

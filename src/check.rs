@@ -9,8 +9,67 @@ use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::*};
 #[test]
 #[ignore = "provide local samples with PULSO_SAMPLES"]
 fn decode_seek_pause_end() {
+    let dir = PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
+    check_playback(
+        &dir,
+        &[
+            ("Música test.mp3", false),
+            ("amostra.mp4", true),
+            ("semaudio.mp4", true),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires PULSO_SAMPLES"]
+fn mislabeled_video() {
+    let samples = PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
+    let dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("mismatch-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let cases = [
+        ("sample.mkv", "[teste] vídeo 08.mp4"),
+        ("sample.ts", "stream.mp4"),
+        ("semaudio.mp4", "vídeo.avi"),
+        ("sample.avi", "avi.mp4"),
+    ];
+    for (original, name) in cases {
+        std::fs::copy(samples.join(original), dir.join(name)).unwrap();
+    }
+    check_playback(&dir, &cases.map(|(_, name)| (name, true)));
+    for (original, name) in cases {
+        assert!(
+            std::fs::read(dir.join(name)).unwrap()
+                == std::fs::read(samples.join(original)).unwrap()
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires PULSO_SAMPLES"]
+fn webm_playback() {
+    use crate::webm::{FRAMES, PCM};
+    use std::sync::atomic::Ordering::Relaxed;
+    let dir = PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
+    let before = PCM.load(Relaxed);
+    for name in ["sample.webm", "vp9opus.webm"] {
+        let frames = FRAMES.load(Relaxed);
+        check_playback(&dir, &[(name, true)]);
+        assert!(
+            FRAMES.load(Relaxed) - frames >= 5,
+            "no video frames for {name}"
+        );
+        if name == "sample.webm" {
+            assert!(PCM.load(Relaxed) - before >= 48000, "missing Vorbis PCM");
+        }
+    }
+}
+
+fn check_playback(dir: &std::path::Path, cases: &[(&str, bool)]) {
     unsafe {
-        let dir = PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
         let hwnd = CreateWindowExW(
             0,
             w!("STATIC"),
@@ -28,16 +87,15 @@ fn decode_seek_pause_end() {
         assert!(!hwnd.is_null());
         let mut engine = Engine::new(0, hwnd as usize);
         engine.send(Command::Volume(0));
-        for (i, name) in ["Música test.mp3", "amostra.mp4", "semaudio.mp4"]
-            .iter()
-            .enumerate()
-        {
+        for (i, &(name, expect_video)) in cases.iter().enumerate() {
             let id = i as u64 + 1;
             eprintln!("Testing {name}");
             engine.send(Command::Load(id, dir.join(name), 0, None, true));
             let now = Instant::now();
             let mut phase = 0;
             let mut len = 0;
+            let mut audio_selected = false;
+            let mut at_seek = 0;
             loop {
                 let mut msg = MSG::default();
                 while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -50,8 +108,12 @@ fn decode_seek_pause_end() {
                     eprintln!("{:?} {:?}", now.elapsed(), e);
                     match e {
                         Event::Error(msg) => panic!("{msg}"),
+                        Event::Audio(_, chosen) => audio_selected = chosen.is_some(),
                         Event::Ready(ms, video) => {
-                            assert_eq!(video, i > 0);
+                            if name.ends_with(".webm") {
+                                assert!(audio_selected);
+                            }
+                            assert_eq!(video, expect_video);
                             assert!(ms >= 2900);
                             len = ms;
                             phase = 1;
@@ -63,6 +125,8 @@ fn decode_seek_pause_end() {
                         Event::Playing(false) if phase == 2 => {
                             engine.send(Command::Resize(640, 360));
                             engine.send(Command::Repaint);
+                            at_seek =
+                                crate::webm::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
                             engine.send(Command::Seek(len - 900));
                             phase = 3;
                         }
@@ -72,6 +136,13 @@ fn decode_seek_pause_end() {
                         }
                         Event::End => {
                             assert_eq!(phase, 4);
+                            if name.ends_with(".webm") {
+                                assert!(
+                                    crate::webm::FRAMES.load(std::sync::atomic::Ordering::Relaxed)
+                                        > at_seek,
+                                    "missing video after seek"
+                                );
+                            }
                             phase = 5;
                         }
                         _ => (),

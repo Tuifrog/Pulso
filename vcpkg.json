@@ -1,0 +1,6 @@
+{
+  "name": "pulso",
+  "version-string": "1.3.2",
+  "builtin-baseline": "f116e96adc14724101579838bd227b6ebb766d4a",
+  "dependencies": ["libvpx", "libvorbis"]
+}

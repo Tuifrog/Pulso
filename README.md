@@ -1,8 +1,15 @@
-# Pulso 1.3.1
+# Pulso 1.3.2
 
 **Player portátil de músicas e vídeos para Windows 10 e 11 de 64 bits (x64).** Abra seus arquivos locais, organize álbuns e favoritos e continue um vídeo de onde parou. O Pulso funciona offline, sem instalador e sem cadastro.
 
-**[Baixar Pulso.exe · Windows x64](https://github.com/Tuifrog/Pulso/releases/download/v1.3.1/Pulso.exe)** · [Pacote portátil ZIP](https://github.com/Tuifrog/Pulso/releases/download/v1.3.1/Pulso-1.3.1-Windows-x64.zip) · [Notas da versão](https://github.com/Tuifrog/Pulso/releases/tag/v1.3.1) · [Guia completo](docs/GUIA.md)
+**[Baixar Pulso.exe · Windows x64](https://github.com/Tuifrog/Pulso/releases/download/v1.3.2/Pulso.exe)** · [Pacote portátil ZIP](https://github.com/Tuifrog/Pulso/releases/download/v1.3.2/Pulso-1.3.2-Windows-x64.zip) · [Notas da versão](https://github.com/Tuifrog/Pulso/releases/tag/v1.3.2) · [Guia completo](docs/GUIA.md)
+
+## Novidades da versão 1.3.2
+
+- **WebM com VP8, VP9 e Vorbis.** O executável inclui os decodificadores para VP8 e VP9 de 8 bits em 4:2:0 com dimensões pares e para Vorbis mono ou estéreo. O áudio Opus continua usando o Windows. A reprodução desses vídeos usa CPU e pode exigir mais processamento em resoluções altas.
+- **Vídeos com extensão trocada.** Um MKV salvo como `.mp4` podia falhar com o erro `0xC00D36C4`. Se o leitor associado à extensão rejeitar o conteúdo, o Pulso tenta os demais leitores do Windows. O arquivo original permanece intacto.
+
+![Biblioteca de demonstração do Pulso 1.3.2 na aba Vídeos](docs/imagens/1.3.2/videos.png)
 
 ## Mini player da versão 1.3.1
 
@@ -45,7 +52,7 @@ O teste simulou o aviso de passagem do mouse do Windows e verificou a visibilida
 
 O Pulso foi pensado para notebooks e desktops de uso diário, inclusive máquinas mais modestas com vídeo integrado. A interface é nativa do Windows e o player usa o Media Foundation para aproveitar a aceleração de vídeo quando o hardware, o driver e o codec permitem.
 
-Para ouvir músicas e assistir a vídeos locais, basta o executável e o suporte do Windows aos formatos usados. Não é preciso instalar Rust, Python ou FFmpeg. A reprodução de HEVC, DTS, TrueHD e outros formatos depende dos componentes disponíveis. Não foram definidos requisitos mínimos de RAM ou CPU, nem validada a reprodução em 4K.
+Para ouvir músicas e assistir a vídeos locais, basta o executável e o suporte do Windows aos formatos usados. Não é preciso instalar Rust, Python ou FFmpeg. Se o Windows indicar ausência de VCRUNTIME140.dll, instale o [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe). A reprodução de HEVC, DTS, TrueHD e outros formatos depende dos componentes disponíveis. Não foram definidos requisitos mínimos de RAM ou CPU, nem validada a reprodução em 4K.
 
 ## Primeiros passos
 
@@ -64,7 +71,7 @@ Coloque `Filme.srt` ou `Filme.vtt` na pasta de `Filme.mp4` para carregar a legen
 | ![Menu com opções de áudio, legenda, lista, Blu-ray e atualização de capas](docs/imagens/1.2.1/menu.jpg) | ![Seletor de áudio com faixas em inglês e português](docs/imagens/1.2.1/audio.jpg) |
 | **Ctrl + L** abre outra legenda. **L** mostra ou oculta o texto. | **A** troca a faixa mantendo a posição e o estado de pausa. |
 
-As imagens do mini player são da versão 1.3.1. As capturas da janela principal e dos menus são da 1.2.1. Todas usam mídia de demonstração.
+A imagem de abertura mostra a biblioteca da 1.3.2. As imagens do mini player são da versão 1.3.1 e as demais capturas são da 1.2.1. Todas usam mídia de demonstração.
 
 ## O que ele reproduz
 

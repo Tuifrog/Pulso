@@ -70,7 +70,7 @@ fn library_with_images(){
     unsafe{
         let dir=PathBuf::from(std::env::var_os("PULSO_SAMPLES").unwrap());
         let (h,child)=create();let mut a=App::new(h,child,PathBuf::from("target/isolated-art-test.dat"));
-        let paths=["tagged.mp3","Música test.mp3","amostra.mp4","sample.mkv","sample.mov","sample.wmv","sample.avi","sample.webm","disco\\BDMV\\PLAYLIST\\00001.mpls"];
+        let paths=["tagged.mp3","Música test.mp3","amostra.mp4","sample.mkv","sample.mov","sample.wmv","sample.avi","sample.webm","vp9opus.webm","disco\\BDMV\\PLAYLIST\\00001.mpls"];
         a.lib.insert(paths.iter().map(|n|{let p=dir.join(n);let info=crate::tags::metadata(&p);(p,info)}).collect());
         a.lib.make_queue(0);a.lib.order=[5,1];a.lib.filter();a.duration=16463;
         let (w,hgt)=(a.w,a.h);

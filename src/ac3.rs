@@ -104,7 +104,7 @@ impl Audio {
         Ok(())
     }
 }
-unsafe fn pcm_type(rate: u32) -> Result<IMFMediaType> {
+pub(crate) unsafe fn pcm_type(rate: u32) -> Result<IMFMediaType> {
     let t = MFCreateMediaType()?;
     t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
     t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;

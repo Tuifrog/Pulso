@@ -2,6 +2,29 @@ use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=src/webm_codec.c");
+    println!("cargo:rerun-if-changed=vcpkg.json");
+    println!("cargo:rerun-if-env-changed=PULSO_VCPKG");
+    let root = env::var_os("PULSO_VCPKG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target/vcpkg_installed/x64-windows-static-md"));
+    let libs = root
+        .join("lib")
+        .canonicalize()
+        .expect("Instale as dependências do vcpkg conforme docs/GUIA.md");
+    cc::Build::new()
+        .file("src/webm_codec.c")
+        .include(root.join("include"))
+        .flag_if_supported("/std:c11")
+        .compile("pulso_webm");
+    println!("cargo:rustc-link-search=native={}", libs.display());
+    for name in ["vpx", "vorbis", "ogg"] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            libs.join(format!("{name}.lib")).display()
+        );
+        println!("cargo:rustc-link-lib=static={name}");
+    }
     let version = env!("CARGO_PKG_VERSION");
     let numbers = concat!(
         env!("CARGO_PKG_VERSION_MAJOR"),

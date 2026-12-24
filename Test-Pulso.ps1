@@ -25,6 +25,7 @@ try {
     New-PulsoSample -i amostra.mp4 -t 4 -s 640x360 '-c:v' mpeg4 '-c:a' libmp3lame sample.avi
     New-PulsoSample -i amostra.mp4 -t 4 -s 640x360 '-c:v' wmv2 '-c:a' wmav2 sample.wmv
     New-PulsoSample -i amostra.mp4 -t 4 -s 640x360 '-c:v' libvpx -deadline realtime -threads 3 '-c:a' libvorbis sample.webm
+    New-PulsoSample -i sample.webm '-c:v' libvpx-vp9 -deadline realtime -threads 4 '-c:a' libopus vp9opus.webm
     New-PulsoSample -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -ac 2 '-c:a' ac3 tone.ac3
     New-PulsoSample -i amostra.mp4 -f lavfi -i sine=frequency=880:sample_rate=48000 -map 0:v -map 0:a -map 1:a -t 12 '-c:v' copy '-c:a' aac '-metadata:s:a:0' language=por '-metadata:s:a:1' language=eng dual.mp4
     foreach($ext in 'wav','flac','m4a','aac','wma'){

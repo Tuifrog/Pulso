@@ -178,9 +178,13 @@ impl Session {
     ) -> Result<Self> {
         let resolver = MFCreateSourceResolver()?;
         let mut obj = None;
+        // Keep the extension fast path. If its handler rejects the file, let
+        // Media Foundation try other registered handlers (e.g. MKV named .mp4).
         resolver.CreateObjectFromURL(
             &HSTRING::from(file.as_os_str()),
-            MF_RESOLUTION_MEDIASOURCE.0 as u32,
+            (MF_RESOLUTION_MEDIASOURCE.0
+                | MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE.0)
+                as u32,
             None,
             &mut MF_OBJECT_TYPE::default(),
             &mut obj,
@@ -266,11 +270,11 @@ impl Session {
             output.SetUINT32(&MF_TOPONODE_NOSHUTDOWN_ON_REMOVE, 0)?;
             top.AddNode(&input)?;
             top.AddNode(&output)?;
-            if kind == MFMediaType_Audio {
-                if let Ok(mt) = sd.GetMediaTypeHandler()?.GetCurrentMediaType() {
-                    if crate::ac3::connect(&top, &input, &output, &mt)? {
-                        continue;
-                    }
+            if let Ok(mt) = sd.GetMediaTypeHandler()?.GetCurrentMediaType() {
+                if (kind == MFMediaType_Audio && crate::ac3::connect(&top, &input, &output, &mt)?)
+                    || crate::webm::connect(&top, &input, &output, &mt)?
+                {
+                    continue;
                 }
             }
             input.ConnectOutput(0, &output, 0)?;
